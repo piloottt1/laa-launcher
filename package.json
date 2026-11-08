@@ -1,6 +1,6 @@
 {
   "name": "laa-launcher",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "Portable launcher for LAA modpacks",
   "main": "main.cjs",
@@ -25,7 +25,7 @@
     "vite": "^7.2.0"
   },
   "build": {
-    "appId": "ru.piloottt.gtnhlauncher",
+    "appId": "ru.piloottt.laalauncher",
     "productName": "LAA Launcher",
     "directories": {
       "output": "release"

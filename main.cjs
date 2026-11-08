@@ -7,6 +7,7 @@ const { loadCatalog, readPackState, installPack } = require('./lib/updates.cjs')
 const { stageLauncherUpdate } = require('./lib/self-update.cjs');
 
 const NICK_RE = /^[A-Za-z0-9_]{3,16}$/;
+const ELY_CLIENT_ID = 'laa-launcher3';
 const portableRoot = app.isPackaged ? path.dirname(process.execPath) : __dirname;
 const resourceRoot = app.isPackaged ? process.resourcesPath : path.join(__dirname, 'vendor');
 const dataRoot = path.join(portableRoot, 'data');
@@ -109,7 +110,9 @@ async function getState() {
       installed[pack.id] = { version: 'legacy', instanceId: pack.instanceId };
     }
   }
-  return { catalog, online: catalogOnline, installed, nick: settings.nick || '', memoryMb: settings.memoryMb || 6144, authMode: settings.authMode === 'ely' ? 'ely' : 'offline', language: settings.language === 'en' ? 'en' : 'ru', appVersion: app.getVersion(), launcherUpdateAvailable: isNewerVersion(catalog.launcher.version, app.getVersion()), elyAccounts: await elyAccounts() };
+  const accountsFile = path.join(dataRoot, 'accounts.json');
+  const elyAccountsUpdatedAt = fs.existsSync(accountsFile) ? fs.statSync(accountsFile).mtimeMs : 0;
+  return { catalog, online: catalogOnline, installed, nick: settings.nick || '', memoryMb: settings.memoryMb || 6144, authMode: settings.authMode === 'ely' ? 'ely' : 'offline', language: settings.language === 'en' ? 'en' : 'ru', appVersion: app.getVersion(), launcherUpdateAvailable: isNewerVersion(catalog.launcher.version, app.getVersion()), elyAccounts: await elyAccounts(), elyAccountsUpdatedAt };
 }
 
 function selectedPack(id) {
@@ -159,8 +162,8 @@ async function preparePinecone(java) {
     if (!fs.existsSync(marker)) await fs.promises.writeFile(marker, '');
   }
   const config = path.join(dataRoot, 'elyprismlauncher.cfg');
-  if (fs.existsSync(config)) return;
-  const settings = [
+  const existing = fs.existsSync(config) ? await fs.promises.readFile(config, 'utf8') : null;
+  let settings = existing ?? [
     'Language=ru',
     'IgnoreJavaWizard=true',
     'UserAskedAboutAutomaticJavaDownload=true',
@@ -169,7 +172,8 @@ async function preparePinecone(java) {
     `JavaPath=${java.replace(/\\/g, '/')}`,
     ''
   ].join('\n');
-  await fs.promises.writeFile(config, settings, 'utf8');
+  settings = setConfigValue(settings, 'ElyClientIDOverride', ELY_CLIENT_ID);
+  if (settings !== existing) await fs.promises.writeFile(config, settings, 'utf8');
 }
 
 function offlineUuid(nick) {
@@ -198,17 +202,17 @@ async function ensureOfflineAccount(nick) {
 
 async function elyAccountName() {
   const file = path.join(dataRoot, 'accounts.json');
-  if (!fs.existsSync(file)) throw new Error('Сначала добавь аккаунт Ely.by через PineconeMC');
+  if (!fs.existsSync(file)) throw new Error('Сначала войди через Ely.by в настройках лаунчера');
   const list = JSON.parse(await fs.promises.readFile(file, 'utf8'));
-  const account = list.accounts?.find(a => a.type === 'Ely' && a.active) || list.accounts?.find(a => a.type === 'Ely');
-  if (!account?.profile?.name) throw new Error('Аккаунт Ely.by не найден. Добавь его через PineconeMC');
+  const account = list.accounts?.find(a => a.type === 'Ely' && a['msa-client-id'] === ELY_CLIENT_ID && a.active) || list.accounts?.find(a => a.type === 'Ely' && a['msa-client-id'] === ELY_CLIENT_ID);
+  if (!account?.profile?.name) throw new Error('Аккаунт Ely.by не найден. Войди через Ely.by в настройках лаунчера');
   return account.profile.name;
 }
 
 async function elyAccounts() {
   try {
     const list = JSON.parse(await fs.promises.readFile(path.join(dataRoot, 'accounts.json'), 'utf8'));
-    return list.accounts?.filter(a => a.type === 'Ely' && a.profile?.name).map(a => a.profile.name) || [];
+    return list.accounts?.filter(a => a.type === 'Ely' && a['msa-client-id'] === ELY_CLIENT_ID && a.profile?.name).sort((a, b) => Number(!!b.active) - Number(!!a.active)).map(a => a.profile.name) || [];
   } catch { return []; }
 }
 
@@ -252,7 +256,7 @@ async function play(_event, options) {
     }
     if (mode === 'offline') await ensureOfflineAccount(nick);
     const profile = mode === 'offline' ? nick : await elyAccountName();
-    const args = ['--dir', dataRoot, '--launch', pack.instanceId, '--profile', profile];
+    const args = ['--dir', dataRoot, '--launch', pack.instanceId, '--profile', profile, '--quiet-launch'];
     if (pack.server) args.push('--server', pack.server);
     // An Offline account can launch normally. --offline disables library downloads.
     emit(`Запускаю ${pack.name} через PineconeMC…`);
@@ -276,6 +280,18 @@ async function openPinecone() {
     const java = javaFor({ java: 25 });
     await preparePinecone(java);
     await spawnPinecone(pinecone, ['--dir', dataRoot, '--show-window']);
+    return { ok: true };
+  } catch (error) {
+    emit(error.message, 'error');
+    return { ok: false, error: error.message };
+  }
+}
+
+async function openElyLogin() {
+  try {
+    const { pinecone } = binaries();
+    await preparePinecone(javaFor({ java: 25 }));
+    await spawnPinecone(pinecone, ['--dir', dataRoot, '--ely-login']);
     return { ok: true };
   } catch (error) {
     emit(error.message, 'error');
@@ -322,6 +338,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('play', play);
   ipcMain.handle('open-pinecone', openPinecone);
+  ipcMain.handle('open-ely-login', openElyLogin);
   ipcMain.handle('open-discord', () => shell.openExternal('https://discord.gg/wweVSEV5ng'));
   ipcMain.handle('window-control', (_event, action) => {
     if (!window || window.isDestroyed()) return;
