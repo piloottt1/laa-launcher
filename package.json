@@ -1,8 +1,8 @@
 {
   "name": "laa-launcher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Portable LAA launcher for GTNH 2.9.0",
+  "description": "Portable launcher for LAA modpacks",
   "main": "main.cjs",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -14,7 +14,8 @@
     "@fontsource/manrope": "^5.3.0",
     "@fontsource/unbounded": "^5.3.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.1.0",
@@ -32,6 +33,8 @@
       "dist/**/*",
       "main.cjs",
       "preload.cjs",
+      "lib/**/*",
+      "catalog.default.json",
       "icon.ico",
       "package.json"
     ],
@@ -43,10 +46,6 @@
       {
         "from": "vendor/java25",
         "to": "java25"
-      },
-      {
-        "from": "vendor/pack",
-        "to": "pack"
       }
     ],
     "win": {

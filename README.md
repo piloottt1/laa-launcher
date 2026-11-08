@@ -1,30 +1,23 @@
 # LAA Launcher
 
-Портативная оболочка для GT New Horizons 2.9.0. Интерфейс написан на React и Electron; игру запускает PineconeMC. Есть вход по нику и через Ely.by, предустановленный адрес сервера, выбор Java 25 и памяти.
+Портативный лаунчер сборок Minecraft на Electron и PineconeMC. Поддерживает вход по нику и Ely.by, отдельное обновление лаунчера и установленных сборок. Java 25 и PineconeMC входят в выпуск лаунчера. Публичный каталог сборок: [LAA Packs](https://github.com/piloottt1/laa-packs).
 
 ## Разработка
 
-Нужны Node.js 24, Python 3 с Pillow (только для пересоздания иконки) и Windows для сборки `.exe`.
+Для сборки нужны Windows и Node.js 24. Скопируйте portable-версию PineconeMC в `vendor/pinecone`, а Java 25 в `vendor/java25`. Затем:
 
 ```powershell
 npm ci
-npm run build:ui
+npm run build
 ```
 
-Для полной сборки положите файлы в `vendor/`:
+Готовая папка находится в `release/win-unpacked`. Архивы сборок не входят в лаунчер: при первом запуске нужная сборка скачивается из GitHub Releases по адресу из `catalog.json`. После скачивания сверяется SHA-256, затем сборка распаковывается в `data/instances` рядом с программой.
 
-```text
-vendor/
-  pinecone/                # содержимое portable-архива PineconeMC
-  java25/                  # распакованный Temurin JRE 25
-  pack/
-    GTNH-2.9.0/           # экземпляр с mmc-pack.json и instance.cfg
-```
+## Публикация
 
-Затем запустите `npm run build`. Результат будет в `release/win-unpacked/`. Для пересоздания иконки выполните `python make_icon.py`.
+Исходники лаунчера хранятся в этом приватном репозитории. Готовый ZIP лаунчера и ZIP каждой сборки загружаются в отдельные Releases публичного репозитория `laa-packs`. После загрузки впишите версии, ссылки, размеры и SHA-256 файлов в `laa-packs/catalog.json`. Новые сборки добавляются отдельными записями в `packs` с уникальными `id` и `instanceId`. Архив каждой сборки должен содержать `mmc-pack.json` и `instance.cfg` в корне.
 
-Архив игры, Java, PineconeMC, результаты сборки и личные данные игроков исключены через `.gitignore`. Сборку GTNH нужно предоставить отдельно. При первом запуске лаунчер копирует её в папку `data/` рядом с `.exe`; при обновлении папку `data/` нужно сохранить.
+Перед публикацией архива сборки удалите личные сохранения, карты, скриншоты и данные входа. При обновлении установленной сборки лаунчер сохраняет предыдущую копию в `data/backups` и переносит личные файлы игрока. При обновлении лаунчера папка `data` сохраняется.
 
-PineconeMC: <https://github.com/ElyPrismLauncher/Launcher>
-
+PineconeMC: <https://github.com/ElyPrismLauncher/Launcher>  
 Temurin JRE: <https://adoptium.net/>
