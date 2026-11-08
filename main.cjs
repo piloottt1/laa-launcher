@@ -232,7 +232,7 @@ async function play(_event, options) {
     const profile = mode === 'offline' ? nick : await elyAccountName();
     const args = ['--dir', dataRoot, '--launch', pack.instanceId, '--profile', profile];
     if (pack.server) args.push('--server', pack.server);
-    if (mode === 'offline') args.push('--offline', nick);
+    // An Offline account can launch normally. --offline disables library downloads.
     emit(`Запускаю ${pack.name} через PineconeMC…`);
     const child = await spawnPinecone(pinecone, args);
     child.once('exit', (code) => {
