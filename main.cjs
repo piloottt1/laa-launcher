@@ -1,7 +1,6 @@
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { loadCatalog, readPackState, installPack } = require('./lib/updates.cjs');
@@ -16,6 +15,16 @@ let activeLaunch = false;
 let activeUpdate = false;
 let catalog;
 let catalogOnline = false;
+
+function isNewerVersion(candidate, current) {
+  const next = String(candidate).split('.').map(Number);
+  const now = String(current).split('.').map(Number);
+  if (next.some(Number.isNaN) || now.some(Number.isNaN)) return candidate !== current;
+  for (let i = 0; i < Math.max(next.length, now.length); i++) {
+    if ((next[i] || 0) !== (now[i] || 0)) return (next[i] || 0) > (now[i] || 0);
+  }
+  return false;
+}
 
 function emit(message, kind = 'info') {
   if (window && !window.isDestroyed()) window.webContents.send('status', { message, kind });
@@ -36,18 +45,15 @@ function findFile(root, test, depth = 3) {
 
 function binaries() {
   const pinecone = findFile(path.join(resourceRoot, 'pinecone'), n => /^(pineconemc|elyprismlauncher)\.exe$/i.test(n));
-  const java = findFile(path.join(resourceRoot, 'java25'), n => n.toLowerCase() === 'javaw.exe', 5);
   if (!pinecone) throw new Error('В комплекте не найден PineconeMC.exe');
-  if (!java) throw new Error('В комплекте не найдена Java 25');
-  return { pinecone, java };
+  return { pinecone };
 }
 
-function memoryMb() {
-  const total = Math.floor(os.totalmem() / 1024 / 1024);
-  if (total >= 24000) return 8192;
-  if (total >= 16000) return 7168;
-  if (total >= 12000) return 6144;
-  return 4096;
+function javaFor(pack) {
+  const major = pack.java === 8 ? 8 : 25;
+  const java = findFile(path.join(resourceRoot, `java${major}`), n => n.toLowerCase() === 'javaw.exe', 5);
+  if (!java) throw new Error(`В комплекте не найдена Java ${major}`);
+  return java;
 }
 
 function setConfigValue(text, key, value) {
@@ -96,7 +102,7 @@ async function getState() {
       installed[pack.id] = { version: 'legacy', instanceId: pack.instanceId };
     }
   }
-  return { catalog, online: catalogOnline, installed, nick: settings.nick || '', memoryMb: settings.memoryMb || memoryMb(), appVersion: app.getVersion() };
+  return { catalog, online: catalogOnline, installed, nick: settings.nick || '', memoryMb: settings.memoryMb || 6144, appVersion: app.getVersion(), launcherUpdateAvailable: isNewerVersion(catalog.launcher.version, app.getVersion()), elyAccounts: await elyAccounts() };
 }
 
 function selectedPack(id) {
@@ -192,6 +198,13 @@ async function elyAccountName() {
   return account.profile.name;
 }
 
+async function elyAccounts() {
+  try {
+    const list = JSON.parse(await fs.promises.readFile(path.join(dataRoot, 'accounts.json'), 'utf8'));
+    return list.accounts?.filter(a => a.type === 'Ely' && a.profile?.name).map(a => a.profile.name) || [];
+  } catch { return []; }
+}
+
 function spawnPinecone(pinecone, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(pinecone, args, {
@@ -217,12 +230,14 @@ async function play(_event, options) {
   try {
     if (!catalog) await refreshCatalog();
     const pack = selectedPack(options?.packId);
-    const { pinecone, java } = binaries();
-    if (!fs.existsSync(path.join(dataRoot, 'instances', pack.instanceId, 'instance.cfg'))) {
+    const { pinecone } = binaries();
+    const java = javaFor(pack);
+    const state = await readPackState(dataRoot);
+    if (!fs.existsSync(path.join(dataRoot, 'instances', pack.instanceId, 'instance.cfg')) || state[pack.id]?.version !== pack.version) {
       await installPack(pack, dataRoot, emit);
     }
     const settings = await readSettings();
-    const maxMemory = Number(settings.memoryMb) || memoryMb();
+    const maxMemory = Number(settings.memoryMb) || 6144;
     await prepareInstance(pack, java, maxMemory);
     await preparePinecone(java);
     if (mode === 'offline') {
@@ -250,7 +265,8 @@ async function play(_event, options) {
 
 async function openPinecone() {
   try {
-    const { pinecone, java } = binaries();
+    const { pinecone } = binaries();
+    const java = javaFor({ java: 25 });
     await preparePinecone(java);
     await spawnPinecone(pinecone, ['--dir', dataRoot, '--show-window']);
     return { ok: true };
@@ -277,7 +293,7 @@ app.whenReady().then(async () => {
     activeUpdate = true;
     try {
       if (!catalog) await refreshCatalog();
-      if (catalog.launcher.version === app.getVersion()) return { ok: true, current: true };
+      if (!isNewerVersion(catalog.launcher.version, app.getVersion())) return { ok: true, current: true };
       if (!app.isPackaged) throw new Error('Обновление лаунчера доступно только в готовой сборке');
       await stageLauncherUpdate(catalog.launcher, dataRoot, portableRoot, emit);
       emit('Обновление скачано. Лаунчер перезапустится.');

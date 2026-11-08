@@ -2,9 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import logo from './assets/laa-logo.png';
-import playImage from './assets/play.png';
-import discordImage from './assets/discord.png';
-import settingsImage from './assets/settings.png';
 
 function App() {
   const [data, setData] = useState(null);
@@ -13,67 +10,81 @@ function App() {
   const [mode, setMode] = useState('offline');
   const [nick, setNick] = useState('');
   const [memory, setMemory] = useState(6144);
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('Проверяю обновления…');
-  const [error, setError] = useState(false);
+  const [activity, setActivity] = useState({ title: 'Проверяю обновления', message: 'Подключаюсь к каталогу сборок…' });
+  const [status, setStatus] = useState('Готов к запуску');
   const [splashSeed] = useState(() => Math.random());
 
   useEffect(() => {
-    window.launcher.getState().then(value => {
-      setData(value);
-      setSelected(value.catalog.packs[0]?.id || '');
-      setNick(value.nick);
-      setMemory(value.memoryMb);
-      setSettingsOpen(!value.nick);
-      setStatus(value.online ? 'Готов к запуску' : 'Каталог загружен из кэша');
-    }).catch(e => { setStatus(e.message); setError(true); });
-    return window.launcher.onStatus(value => {
+    let alive = true;
+    const unsubscribe = window.launcher.onStatus(value => {
+      if (!alive) return;
       setStatus(value.message);
-      setError(value.kind === 'error');
+      setActivity(current => current ? { ...current, message: value.message } : current);
     });
+    async function initialize() {
+      try {
+        let state = await window.launcher.getState();
+        if (!alive) return;
+        setData(state);
+        setSelected(state.catalog.packs[0]?.id || '');
+        setNick(state.nick);
+        setMemory(state.memoryMb);
+        setSettingsOpen(!state.nick);
+        if (state.online && state.launcherUpdateAvailable) {
+          setActivity({ title: 'Обновляю лаунчер', message: 'Скачиваю новую версию. Папка data сохранится.' });
+          const result = await window.launcher.updateLauncher();
+          if (result.ok === false) throw new Error(result.error);
+          return;
+        }
+        if (state.online && state.catalog.packs.some(pack => state.installed[pack.id] && state.installed[pack.id].version !== pack.version)) {
+          setActivity({ title: 'Обновляю сборки', message: 'Подготавливаю установленные сборки…' });
+          const result = await window.launcher.updateAllPacks();
+          if (result.ok === false) throw new Error(result.error);
+          state = result.state;
+          if (alive) setData(state);
+        }
+        if (alive) setActivity(null);
+      } catch (error) {
+        if (alive) setActivity({ title: 'Не удалось завершить проверку', message: error.message, error: true });
+      }
+    }
+    initialize();
+    return () => { alive = false; unsubscribe(); };
   }, []);
+
+  useEffect(() => {
+    if (!data) return;
+    const timer = setTimeout(() => window.launcher.setMemory(memory).catch(error => setStatus(error.message)), 350);
+    return () => clearTimeout(timer);
+  }, [memory, data]);
 
   const pack = useMemo(() => data?.catalog.packs.find(item => item.id === selected), [data, selected]);
   const installed = pack && data?.installed[pack.id];
-  const needsPackUpdate = installed && installed.version !== pack.version;
-  const needsLauncherUpdate = data && data.catalog.launcher.version !== data.appVersion;
   const splash = pack?.splashes?.length ? pack.splashes[Math.floor(splashSeed * pack.splashes.length)] : 'Пора обратно\nна сервер.';
 
-  async function run(action) {
-    if (busy) return;
-    setBusy(true);
-    setError(false);
+  async function run(title, action) {
+    if (activity) return;
+    setActivity({ title, message: 'Подготавливаю…' });
     try {
       const result = await action();
       if (result?.ok === false) throw new Error(result.error);
       if (result?.state) setData(result.state);
-      return result;
-    } catch (e) {
-      setStatus(e.message);
-      setError(true);
-    } finally { setBusy(false); }
-  }
-
-  async function onPlay() {
-    if (!pack) return;
-    await run(async () => {
-      setStatus(installed ? 'Запускаю игру…' : 'Устанавливаю сборку…');
-      return window.launcher.play({ packId: pack.id, mode, nick });
-    });
-  }
-
-  async function onMemoryChange(value) {
-    setMemory(Number(value));
-    await run(async () => { await window.launcher.setMemory(Number(value)); return { ok: true }; });
+      setActivity(null);
+    } catch (error) {
+      setActivity({ title: 'Не удалось выполнить действие', message: error.message, error: true });
+    }
   }
 
   return <main className="app-shell">
     <header className="topbar">
-      <div className="brand"><img className="brand-logo" src={logo} alt="LAA" /><strong>LAA Launcher</strong></div>
+      <div className="brand"><img className="brand-logo" src={logo} alt="" /><strong>LAA Launcher</strong></div>
       <div className="topbar-actions">
-        {needsLauncherUpdate && <button className="update-badge" onClick={() => run(() => window.launcher.updateLauncher())} disabled={busy}>Обновить лаунчер · {data.catalog.launcher.version}</button>}
-        <button className="image-button settings-button" onClick={() => setSettingsOpen(!settingsOpen)} title="Настройки"><img src={settingsImage} alt="Настройки" /></button>
-        <div className="window-controls"><button onClick={() => window.launcher.windowControl('minimize')} title="Свернуть">−</button><button onClick={() => window.launcher.windowControl('maximize')} title="Развернуть">□</button><button className="close-window" onClick={() => window.launcher.windowControl('close')} title="Закрыть">×</button></div>
+        <button className="top-link" onClick={() => setSettingsOpen(!settingsOpen)}>Настройки</button>
+        <div className="window-controls">
+          <button onClick={() => window.launcher.windowControl('minimize')} aria-label="Свернуть">−</button>
+          <button onClick={() => window.launcher.windowControl('maximize')} aria-label="Развернуть">□</button>
+          <button onClick={() => window.launcher.windowControl('close')} aria-label="Закрыть">×</button>
+        </div>
       </div>
     </header>
 
@@ -85,8 +96,8 @@ function App() {
           <small>{data.installed[item.id] ? data.installed[item.id].version === item.version ? 'Установлена' : 'Есть обновление' : 'Не установлена'}</small>
         </button>)}
       </div>
-      <button className="update-all" onClick={() => run(() => window.launcher.updateAllPacks())} disabled={busy || !data}>Обновить все установленные сборки</button>
-      <button className="image-button discord-button" onClick={() => window.launcher.openDiscord()} title="Наш Discord"><img src={discordImage} alt="Discord" /></button>
+      <button className="update-all" onClick={() => run('Обновляю сборки', () => window.launcher.updateAllPacks())}>Обновить сборки</button>
+      <button className="discord-button" onClick={() => window.launcher.openDiscord()}>Discord ↗</button>
     </aside>
 
     <section className="content">
@@ -94,28 +105,44 @@ function App() {
         <div className="splash" style={pack.splashImages?.length ? { backgroundImage: `linear-gradient(90deg, #00570de0, #004c0b77), url(${pack.splashImages[Math.floor(splashSeed * pack.splashImages.length)]})` } : undefined}>
           <div className="splash-top"><span className="splash-label">{pack.subtitle || pack.name.toUpperCase()}</span><span className="version-badge">СБОРКА {pack.version}</span></div>
           <h1>{splash}</h1>
-          <p>{pack.description || 'Выбери способ входа и отправляйся в мир.'}</p>
         </div>
         <div className="launch-row">
-          <button className="play-button" onClick={onPlay} disabled={busy}><img src={playImage} alt="Играть" />{!installed && <span>УСТАНОВИТЬ И ИГРАТЬ</span>}</button>
-          <div className="pack-actions">
-            <span>{installed ? `Установлена ${installed.version}` : 'Не установлена'}</span>
-            {needsPackUpdate && <button onClick={() => run(() => window.launcher.installPack(pack.id))} disabled={busy}>Обновить сборку</button>}
-            <small>{pack.server}</small>
-          </div>
+          <button className="play-button" onClick={() => run('Запускаю игру', () => window.launcher.play({ packId: pack.id, mode, nick }))}>
+            {installed ? 'Играть' : 'Установить и играть'}
+          </button>
+          {installed && installed.version !== pack.version && <button className="pack-update" onClick={() => run('Обновляю сборку', () => window.launcher.installPack(pack.id))}>Обновить сборку</button>}
         </div>
-      </> : <div className="loading">{error ? status : 'Загружаю каталог сборок…'}</div>}
-      <div className={`status ${error ? 'status-error' : ''}`}><span className="status-dot" />{status}</div>
+      </> : <div className="loading">Загружаю каталог сборок…</div>}
+      <div className="status"><span className="status-dot" />{status}</div>
     </section>
 
-    {settingsOpen && <div className="settings-scrim" onClick={() => setSettingsOpen(false)}><aside className="settings-panel" onClick={e => e.stopPropagation()}>
-      <div className="settings-heading"><div><span className="section-label">ПАРАМЕТРЫ</span><h2>Настройки</h2></div><button onClick={() => setSettingsOpen(false)} aria-label="Закрыть настройки">×</button></div>
-      <div className="mode-tabs"><button className={mode === 'offline' ? 'active' : ''} onClick={() => setMode('offline')}>По нику</button><button className={mode === 'ely' ? 'active' : ''} onClick={() => setMode('ely')}>Ely.by</button></div>
-      {mode === 'offline' ? <><label htmlFor="nick">НИК ИГРОКА</label><input id="nick" value={nick} maxLength="16" autoComplete="off" spellCheck="false" placeholder="Введи свой ник" onChange={e => setNick(e.target.value)} /><p className="hint">Используй прежний ник — к нему привязан прогресс на сервере.</p></> : <div className="ely-panel"><p>Добавь аккаунт Ely.by в PineconeMC и закрой его окно перед запуском игры.</p><button onClick={() => run(() => window.launcher.openPinecone())}>Открыть PineconeMC</button></div>}
-      <label htmlFor="memory">ВЫДЕЛЕНО ОЗУ <b>{Math.round(memory / 1024)} ГБ</b></label><input id="memory" type="range" min="2048" max="16384" step="1024" value={memory} onChange={e => onMemoryChange(e.target.value)} />
-      <button className="pinecone-settings" onClick={() => run(() => window.launcher.openPinecone())}>Настройки PineconeMC ↗</button>
-      <div className="settings-meta">Java 25 включена в лаунчер. Сборки хранятся рядом с ним в папке data.</div>
-    </aside></div>}
+    {settingsOpen && <div className="settings-scrim">
+      <aside className="settings-panel">
+        <div className="settings-heading"><div><span className="section-label">ПАРАМЕТРЫ</span><h2>Настройки</h2></div><button onClick={() => setSettingsOpen(false)} aria-label="Закрыть настройки">×</button></div>
+        {data?.elyAccounts?.length > 0 && <div className="mode-tabs">
+          <button className={mode === 'offline' ? 'active' : ''} onClick={() => setMode('offline')}>По нику</button>
+          <button className={mode === 'ely' ? 'active' : ''} onClick={() => setMode('ely')}>Ely.by</button>
+        </div>}
+        {mode === 'offline' ? <>
+          <label htmlFor="nick">НИК ИГРОКА</label>
+          <input id="nick" value={nick} maxLength="16" autoComplete="off" spellCheck="false" placeholder="Введи свой ник" onChange={e => setNick(e.target.value)} />
+          <p className="hint">Используй прежний ник — к нему привязан прогресс на сервере.</p>
+        </> : <div className="account-name">Аккаунт Ely.by: {data.elyAccounts[0]}</div>}
+        <label htmlFor="memory">ВЫДЕЛЕНО ОЗУ <b>{Math.round(memory / 1024)} ГБ</b></label>
+        <input id="memory" type="range" min="2048" max="16384" step="1024" value={memory} onChange={e => setMemory(Number(e.target.value))} />
+        <button className="pinecone-settings" onClick={() => run('Открываю PineconeMC', () => window.launcher.openPinecone())}>Настройки PineconeMC ↗</button>
+      </aside>
+    </div>}
+
+    {activity && <div className="activity-backdrop">
+      <div className="activity-card">
+        <span className={`activity-indicator ${activity.error ? 'is-error' : ''}`} />
+        <h2>{activity.title}</h2>
+        <p>{activity.message}</p>
+        {activity.title === 'Обновляю лаунчер' && <small>Папка data с играми и настройками сохранится.</small>}
+        {activity.error && <button onClick={() => setActivity(null)}>Закрыть</button>}
+      </div>
+    </div>}
   </main>;
 }
 
