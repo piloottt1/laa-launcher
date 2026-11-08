@@ -1,0 +1,57 @@
+{
+  "name": "laa-launcher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Portable LAA launcher for GTNH 2.9.0",
+  "main": "main.cjs",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build:ui": "vite build",
+    "build": "npm run build:ui && electron-builder --win dir",
+    "start": "electron ."
+  },
+  "dependencies": {
+    "@fontsource/manrope": "^5.3.0",
+    "@fontsource/unbounded": "^5.3.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.1.0",
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0",
+    "vite": "^7.2.0"
+  },
+  "build": {
+    "appId": "ru.piloottt.gtnhlauncher",
+    "productName": "LAA Launcher",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "main.cjs",
+      "preload.cjs",
+      "icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/pinecone",
+        "to": "pinecone"
+      },
+      {
+        "from": "vendor/java25",
+        "to": "java25"
+      },
+      {
+        "from": "vendor/pack",
+        "to": "pack"
+      }
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": "dir"
+    }
+  }
+}
