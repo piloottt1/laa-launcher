@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "launcher": {
-    "version": "0.2.0",
-    "url": "https://github.com/piloottt1/laa-packs/releases/download/launcher-v0.2.0/LAA-Launcher-v0.2.0.zip",
+    "version": "0.2.1",
+    "url": "https://github.com/piloottt1/laa-packs/releases/download/launcher-v0.2.1/LAA-Launcher-v0.2.1.zip",
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
   },
   "packs": [
@@ -17,7 +17,11 @@
       "url": "https://github.com/piloottt1/laa-packs/releases/download/pack-gtnh-2.9.0-laa.1/GTNH-2.9.0-laa.1.zip",
       "sha256": "3e53ad4d8d5b4b764ea7dab8e757343eedefe434eb6cc6ec9d664b07055f9ee2",
       "size": 831806415,
-      "splashes": ["Пора обратно\nна сервер.", "Новые горизонты\nуже ждут.", "Построй свою\nследующую машину."]
+      "splashes": [
+        "Пора обратно\nна сервер.",
+        "Новые горизонты\nуже ждут.",
+        "Построй свою\nследующую машину."
+      ]
     }
   ]
 }
