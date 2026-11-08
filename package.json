@@ -1,6 +1,6 @@
 {
   "name": "laa-launcher",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "description": "Portable launcher for LAA modpacks",
   "main": "main.cjs",
