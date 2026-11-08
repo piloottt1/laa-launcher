@@ -102,7 +102,7 @@ async function getState() {
       installed[pack.id] = { version: 'legacy', instanceId: pack.instanceId };
     }
   }
-  return { catalog, online: catalogOnline, installed, nick: settings.nick || '', memoryMb: settings.memoryMb || 6144, appVersion: app.getVersion(), launcherUpdateAvailable: isNewerVersion(catalog.launcher.version, app.getVersion()), elyAccounts: await elyAccounts() };
+  return { catalog, online: catalogOnline, installed, nick: settings.nick || '', memoryMb: settings.memoryMb || 6144, authMode: settings.authMode === 'ely' ? 'ely' : 'offline', appVersion: app.getVersion(), launcherUpdateAvailable: isNewerVersion(catalog.launcher.version, app.getVersion()), elyAccounts: await elyAccounts() };
 }
 
 function selectedPack(id) {
@@ -285,6 +285,12 @@ app.whenReady().then(async () => {
     const settings = await readSettings();
     await saveSettings({ ...settings, memoryMb: amount });
     return amount;
+  });
+  ipcMain.handle('set-auth-mode', async (_event, mode) => {
+    if (!['offline', 'ely'].includes(mode)) throw new Error('Неверный способ входа');
+    const settings = await readSettings();
+    await saveSettings({ ...settings, authMode: mode });
+    return mode;
   });
   ipcMain.handle('install-pack', (_event, id) => installSelectedPack(id));
   ipcMain.handle('update-all-packs', updateAllPacks);
