@@ -1,0 +1,14 @@
+node_modules/
+dist/
+release/
+release-v*/
+vendor/
+.build-tools/
+data/
+*.log
+*.zip
+*.7z
+icon-preview.png
+.env
+.env.local
+.env.*.local
