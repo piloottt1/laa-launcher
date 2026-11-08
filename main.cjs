@@ -4,15 +4,18 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { loadCatalog, readPackState, installPack } = require('./lib/updates.cjs');
+const { stageLauncherUpdate } = require('./lib/self-update.cjs');
 
-const INSTANCE_ID = 'GTNH-2.9.0';
-const SERVER = 'piloottt.msk.millida.host:25565';
 const NICK_RE = /^[A-Za-z0-9_]{3,16}$/;
 const portableRoot = app.isPackaged ? path.dirname(process.execPath) : __dirname;
 const resourceRoot = app.isPackaged ? process.resourcesPath : path.join(__dirname, 'vendor');
 const dataRoot = path.join(portableRoot, 'data');
 let window;
 let activeLaunch = false;
+let activeUpdate = false;
+let catalog;
+let catalogOnline = false;
 
 function emit(message, kind = 'info') {
   if (window && !window.isDestroyed()) window.webContents.send('status', { message, kind });
@@ -53,28 +56,87 @@ function setConfigValue(text, key, value) {
   return re.test(text) ? text.replace(re, line) : `${text.trimEnd()}\n${line}\n`;
 }
 
-async function prepareInstance(java) {
-  const target = path.join(dataRoot, 'instances', INSTANCE_ID);
-  const source = path.join(resourceRoot, 'pack', INSTANCE_ID);
+async function prepareInstance(pack, java, maxMemory) {
+  const target = path.join(dataRoot, 'instances', pack.instanceId);
   const config = path.join(target, 'instance.cfg');
-
-  if (!fs.existsSync(config)) {
-    if (!fs.existsSync(path.join(source, 'mmc-pack.json'))) throw new Error('В комплекте нет экземпляра GTNH');
-    emit('Подготавливаю сборку. Первый запуск может занять несколько минут…');
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
-    const temporary = `${target}.preparing`;
-    await fs.promises.rm(temporary, { recursive: true, force: true });
-    await fs.promises.cp(source, temporary, { recursive: true });
-    await fs.promises.rename(temporary, target);
-  }
+  if (!fs.existsSync(config)) throw new Error('Сборка ещё не установлена');
 
   let text = await fs.promises.readFile(config, 'utf8');
   text = setConfigValue(text, 'OverrideJavaLocation', 'true');
   text = setConfigValue(text, 'JavaPath', java.replace(/\\/g, '/'));
   text = setConfigValue(text, 'OverrideMemory', 'true');
   text = setConfigValue(text, 'MinMemAlloc', '1024');
-  text = setConfigValue(text, 'MaxMemAlloc', String(memoryMb()));
+  text = setConfigValue(text, 'MaxMemAlloc', String(maxMemory));
   await fs.promises.writeFile(config, text, 'utf8');
+}
+
+async function readSettings() {
+  try { return JSON.parse(await fs.promises.readFile(path.join(dataRoot, 'launcher-settings.json'), 'utf8')); }
+  catch { return {}; }
+}
+
+async function saveSettings(next) {
+  await fs.promises.mkdir(dataRoot, { recursive: true });
+  await fs.promises.writeFile(path.join(dataRoot, 'launcher-settings.json'), JSON.stringify(next, null, 2));
+}
+
+async function refreshCatalog() {
+  const result = await loadCatalog(dataRoot, path.join(__dirname, 'catalog.default.json'));
+  catalog = result.catalog;
+  catalogOnline = result.online;
+  return result;
+}
+
+async function getState() {
+  if (!catalog) await refreshCatalog();
+  const settings = await readSettings();
+  const installed = await readPackState(dataRoot);
+  for (const pack of catalog.packs) {
+    if (!installed[pack.id] && fs.existsSync(path.join(dataRoot, 'instances', pack.instanceId, 'instance.cfg'))) {
+      installed[pack.id] = { version: 'legacy', instanceId: pack.instanceId };
+    }
+  }
+  return { catalog, online: catalogOnline, installed, nick: settings.nick || '', memoryMb: settings.memoryMb || memoryMb(), appVersion: app.getVersion() };
+}
+
+function selectedPack(id) {
+  const pack = catalog?.packs.find(item => item.id === id);
+  if (!pack) throw new Error('Сборка не найдена в каталоге');
+  return pack;
+}
+
+async function installSelectedPack(id) {
+  if (activeUpdate || activeLaunch) return { ok: false, error: 'Дождись завершения текущего действия' };
+  activeUpdate = true;
+  try {
+    if (!catalog) await refreshCatalog();
+    const pack = selectedPack(id);
+    await installPack(pack, dataRoot, emit);
+    return { ok: true, state: await getState() };
+  } catch (error) {
+    emit(error.message, 'error');
+    return { ok: false, error: error.message };
+  } finally { activeUpdate = false; }
+}
+
+async function updateAllPacks() {
+  if (activeUpdate || activeLaunch) return { ok: false, error: 'Дождись завершения текущего действия' };
+  activeUpdate = true;
+  try {
+    if (!catalog) await refreshCatalog();
+    const installed = await readPackState(dataRoot);
+    for (const pack of catalog.packs) {
+      const exists = fs.existsSync(path.join(dataRoot, 'instances', pack.instanceId, 'instance.cfg'));
+      if (exists && installed[pack.id]?.version !== pack.version) {
+        emit(`Обновляю ${pack.name}…`);
+        await installPack(pack, dataRoot, emit);
+      }
+    }
+    return { ok: true, state: await getState() };
+  } catch (error) {
+    emit(error.message, 'error');
+    return { ok: false, error: error.message };
+  } finally { activeUpdate = false; }
 }
 
 async function preparePinecone(java) {
@@ -144,7 +206,7 @@ function spawnPinecone(pinecone, args) {
 }
 
 async function play(_event, options) {
-  if (activeLaunch) return { ok: false, error: 'Запуск уже идёт' };
+  if (activeLaunch || activeUpdate) return { ok: false, error: 'Дождись завершения текущего действия' };
   const mode = options?.mode === 'ely' ? 'ely' : 'offline';
   const nick = String(options?.nick || '').trim();
   if (mode === 'offline' && !NICK_RE.test(nick)) {
@@ -153,25 +215,32 @@ async function play(_event, options) {
 
   activeLaunch = true;
   try {
+    if (!catalog) await refreshCatalog();
+    const pack = selectedPack(options?.packId);
     const { pinecone, java } = binaries();
-    await prepareInstance(java);
+    if (!fs.existsSync(path.join(dataRoot, 'instances', pack.instanceId, 'instance.cfg'))) {
+      await installPack(pack, dataRoot, emit);
+    }
+    const settings = await readSettings();
+    const maxMemory = Number(settings.memoryMb) || memoryMb();
+    await prepareInstance(pack, java, maxMemory);
     await preparePinecone(java);
     if (mode === 'offline') {
-      await fs.promises.mkdir(dataRoot, { recursive: true });
-      await fs.promises.writeFile(path.join(dataRoot, 'launcher-settings.json'), JSON.stringify({ nick }, null, 2));
+      await saveSettings({ ...settings, nick });
     }
     if (mode === 'offline') await ensureOfflineAccount(nick);
     const profile = mode === 'offline' ? nick : await elyAccountName();
-    const args = ['--dir', dataRoot, '--launch', INSTANCE_ID, '--server', SERVER, '--profile', profile];
+    const args = ['--dir', dataRoot, '--launch', pack.instanceId, '--profile', profile];
+    if (pack.server) args.push('--server', pack.server);
     if (mode === 'offline') args.push('--offline', nick);
-    emit('Запускаю GTNH через PineconeMC…');
+    emit(`Запускаю ${pack.name} через PineconeMC…`);
     const child = await spawnPinecone(pinecone, args);
     child.once('exit', (code) => {
       activeLaunch = false;
       if (code && code !== 0) emit(`PineconeMC завершился с кодом ${code}.`, 'error');
       else emit('Можно запускать игру снова.');
     });
-    return { ok: true };
+    return { ok: true, state: await getState() };
   } catch (error) {
     activeLaunch = false;
     emit(error.message, 'error');
@@ -182,7 +251,6 @@ async function play(_event, options) {
 async function openPinecone() {
   try {
     const { pinecone, java } = binaries();
-    await prepareInstance(java);
     await preparePinecone(java);
     await spawnPinecone(pinecone, ['--dir', dataRoot, '--show-window']);
     return { ok: true };
@@ -193,10 +261,32 @@ async function openPinecone() {
 }
 
 app.whenReady().then(async () => {
-  ipcMain.handle('get-info', async () => {
-    let nick = '';
-    try { nick = JSON.parse(await fs.promises.readFile(path.join(dataRoot, 'launcher-settings.json'), 'utf8')).nick || ''; } catch {}
-    return { nick, memoryMb: memoryMb(), server: SERVER, javaVersion: '25' };
+  ipcMain.handle('get-state', getState);
+  ipcMain.handle('refresh-catalog', async () => { await refreshCatalog(); return getState(); });
+  ipcMain.handle('set-memory', async (_event, value) => {
+    const amount = Number(value);
+    if (!Number.isInteger(amount) || amount < 2048 || amount > 16384 || amount % 1024 !== 0) throw new Error('Неверный объём памяти');
+    const settings = await readSettings();
+    await saveSettings({ ...settings, memoryMb: amount });
+    return amount;
+  });
+  ipcMain.handle('install-pack', (_event, id) => installSelectedPack(id));
+  ipcMain.handle('update-all-packs', updateAllPacks);
+  ipcMain.handle('update-launcher', async () => {
+    if (activeUpdate || activeLaunch) return { ok: false, error: 'Закрой игру и дождись завершения загрузок' };
+    activeUpdate = true;
+    try {
+      if (!catalog) await refreshCatalog();
+      if (catalog.launcher.version === app.getVersion()) return { ok: true, current: true };
+      if (!app.isPackaged) throw new Error('Обновление лаунчера доступно только в готовой сборке');
+      await stageLauncherUpdate(catalog.launcher, dataRoot, portableRoot, emit);
+      emit('Обновление скачано. Лаунчер перезапустится.');
+      setTimeout(() => app.quit(), 1000);
+      return { ok: true };
+    } catch (error) {
+      emit(error.message, 'error');
+      return { ok: false, error: error.message };
+    } finally { activeUpdate = false; }
   });
   ipcMain.handle('play', play);
   ipcMain.handle('open-pinecone', openPinecone);

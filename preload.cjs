@@ -1,7 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('launcher', {
-  getInfo: () => ipcRenderer.invoke('get-info'),
+  getState: () => ipcRenderer.invoke('get-state'),
+  refreshCatalog: () => ipcRenderer.invoke('refresh-catalog'),
+  setMemory: (value) => ipcRenderer.invoke('set-memory', value),
+  installPack: (id) => ipcRenderer.invoke('install-pack', id),
+  updateAllPacks: () => ipcRenderer.invoke('update-all-packs'),
+  updateLauncher: () => ipcRenderer.invoke('update-launcher'),
   play: (options) => ipcRenderer.invoke('play', options),
   openPinecone: () => ipcRenderer.invoke('open-pinecone'),
   openDiscord: () => ipcRenderer.invoke('open-discord'),
