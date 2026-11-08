@@ -47,12 +47,18 @@ h1 { margin: 31px 0 12px; white-space: pre-line; font: 600 clamp(38px, 4.5vw, 69
 .status { display: flex; align-items: center; gap: 8px; min-height: 25px; color: #e1f8de; font-size: 11px; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #d7ff9f; flex: none; }
 .loading { font: 600 22px Unbounded, sans-serif; }
-.settings-scrim { position: fixed; inset: 0; z-index: 5; background: linear-gradient(145deg, #173624, #13291c 70%, #0d2115); }
+.settings-scrim { position: fixed; inset: 0; z-index: 5; background: linear-gradient(145deg, #173624, #13291c 70%, #0d2115); animation: settings-in .28s cubic-bezier(.2,.7,.2,1) both; }
+.settings-scrim.closing { animation: settings-out .26s ease-in both; pointer-events: none; }
+@keyframes settings-in { from { transform: translateY(-100%); } to { transform: translateY(0); } }
+@keyframes settings-out { from { transform: translateY(0); } to { transform: translateY(-100%); } }
 .settings-panel { width: 100%; height: 100%; padding: 44px max(32px, calc((100vw - 560px) / 2)); overflow-y: auto; }
 .settings-heading { display: flex; justify-content: space-between; align-items: start; margin-bottom: 50px; }
 .settings-fields { width: 100%; }
 .settings-heading h2 { font: 600 27px Unbounded, sans-serif; letter-spacing: -.05em; margin: 7px 0 0; }
-.settings-heading button { border: 0; background: transparent; color: #e9ffe7; font-size: 27px; }
+.settings-close { width: 40px; height: 40px; flex: 0 0 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 9px; background: #284b32; color: #e9ffe7; cursor: pointer; }
+.settings-close:hover { background: #3e6b48; }
+.settings-close svg { display: block; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; pointer-events: none; }
+.language-select { width: 100%; height: 47px; padding: 0 13px; border: 1px solid #57715b; border-radius: 8px; background: #0d1e15; color: white; font: inherit; cursor: pointer; }
 .mode-tabs { display: flex; gap: 4px; background: #112219; padding: 4px; border-radius: 10px; margin-bottom: 28px; }
 .mode-tabs button { flex: 1; border: 0; border-radius: 7px; padding: 11px; background: transparent; color: #9fbea4; font-size: 12px; font-weight: 800; }
 .mode-tabs button.active { background: #3b5b44; color: white; }
@@ -61,6 +67,8 @@ h1 { margin: 31px 0 12px; white-space: pre-line; font: 600 clamp(38px, 4.5vw, 69
 .settings-panel input:focus { border-color: #b8ec83; }
 .settings-panel input[type=range] { width: 100%; accent-color: #b8ec83; }
 .hint, .account-name { color: #9bb9a1; font-size: 11px; line-height: 1.6; }
+.field-error { margin: 8px 0 0; color: #ff9c87; font-size: 11px; line-height: 1.5; }
+.settings-panel input[aria-invalid=true] { border-color: #ff816b; }
 .ely-login { min-height: 118px; }
 .ely-login button { width: 100%; border: 1px solid #78a47b; border-radius: 8px; background: #294632; color: #e1ffe1; padding: 13px; font-size: 12px; font-weight: 800; margin-top: 16px; }
 .ely-status { color: #b9e98b; font-size: 11px; margin-top: 12px; }

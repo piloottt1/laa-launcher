@@ -86,6 +86,13 @@ async function saveSettings(next) {
   await fs.promises.writeFile(path.join(dataRoot, 'launcher-settings.json'), JSON.stringify(next, null, 2));
 }
 
+let settingsWrite = Promise.resolve();
+function updateSettings(patch) {
+  const write = settingsWrite.catch(() => {}).then(async () => saveSettings({ ...await readSettings(), ...patch }));
+  settingsWrite = write;
+  return write;
+}
+
 async function refreshCatalog() {
   const result = await loadCatalog(dataRoot, path.join(__dirname, 'catalog.default.json'));
   catalog = result.catalog;
@@ -102,7 +109,7 @@ async function getState() {
       installed[pack.id] = { version: 'legacy', instanceId: pack.instanceId };
     }
   }
-  return { catalog, online: catalogOnline, installed, nick: settings.nick || '', memoryMb: settings.memoryMb || 6144, authMode: settings.authMode === 'ely' ? 'ely' : 'offline', appVersion: app.getVersion(), launcherUpdateAvailable: isNewerVersion(catalog.launcher.version, app.getVersion()), elyAccounts: await elyAccounts() };
+  return { catalog, online: catalogOnline, installed, nick: settings.nick || '', memoryMb: settings.memoryMb || 6144, authMode: settings.authMode === 'ely' ? 'ely' : 'offline', language: settings.language === 'en' ? 'en' : 'ru', appVersion: app.getVersion(), launcherUpdateAvailable: isNewerVersion(catalog.launcher.version, app.getVersion()), elyAccounts: await elyAccounts() };
 }
 
 function selectedPack(id) {
@@ -241,7 +248,7 @@ async function play(_event, options) {
     await prepareInstance(pack, java, maxMemory);
     await preparePinecone(java);
     if (mode === 'offline') {
-      await saveSettings({ ...settings, nick });
+      await updateSettings({ nick });
     }
     if (mode === 'offline') await ensureOfflineAccount(nick);
     const profile = mode === 'offline' ? nick : await elyAccountName();
@@ -282,15 +289,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('set-memory', async (_event, value) => {
     const amount = Number(value);
     if (!Number.isInteger(amount) || amount < 2048 || amount > 16384 || amount % 1024 !== 0) throw new Error('Неверный объём памяти');
-    const settings = await readSettings();
-    await saveSettings({ ...settings, memoryMb: amount });
+    await updateSettings({ memoryMb: amount });
     return amount;
   });
   ipcMain.handle('set-auth-mode', async (_event, mode) => {
     if (!['offline', 'ely'].includes(mode)) throw new Error('Неверный способ входа');
-    const settings = await readSettings();
-    await saveSettings({ ...settings, authMode: mode });
+    await updateSettings({ authMode: mode });
     return mode;
+  });
+  ipcMain.handle('set-language', async (_event, language) => {
+    if (!['ru', 'en'].includes(language)) throw new Error('Неверный язык интерфейса');
+    await updateSettings({ language });
+    return language;
   });
   ipcMain.handle('install-pack', (_event, id) => installSelectedPack(id));
   ipcMain.handle('update-all-packs', updateAllPacks);

@@ -2,14 +2,18 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import logo from './assets/laa-logo.png';
+import { copy, translateMessage } from './i18n.js';
 
 function App() {
   const [data, setData] = useState(null);
   const [selected, setSelected] = useState('gtnh');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsClosing, setSettingsClosing] = useState(false);
   const [mode, setMode] = useState('offline');
+  const [language, setLanguage] = useState('ru');
   const [elyStatus, setElyStatus] = useState('');
   const [nick, setNick] = useState('');
+  const [nickError, setNickError] = useState(false);
   const [memory, setMemory] = useState(6144);
   const [activity, setActivity] = useState({ title: 'Проверяю обновления', message: 'Подключаюсь к каталогу сборок…' });
   const [status, setStatus] = useState('Готов к запуску');
@@ -30,6 +34,7 @@ function App() {
         setSelected(state.catalog.packs[0]?.id || '');
         setNick(state.nick);
         setMode(state.authMode || 'offline');
+        setLanguage(state.language || 'ru');
         setMemory(state.memoryMb);
         setSettingsOpen(!state.nick);
         if (state.online && state.launcherUpdateAvailable) {
@@ -74,7 +79,9 @@ function App() {
 
   const pack = useMemo(() => data?.catalog.packs.find(item => item.id === selected), [data, selected]);
   const installed = pack && data?.installed[pack.id];
-  const splash = pack?.splashes?.length ? pack.splashes[Math.floor(splashSeed * pack.splashes.length)] : 'Пора обратно\nна сервер.';
+  const t = copy[language];
+  const splashList = language === 'en' ? pack?.splashesEn : pack?.splashes;
+  const splash = splashList?.length ? splashList[Math.floor(splashSeed * splashList.length)] : t.fallbackSplash;
 
   async function run(title, action) {
     if (activity) return;
@@ -85,6 +92,13 @@ function App() {
       if (result?.state) setData(result.state);
       setActivity(null);
     } catch (error) {
+      if (error.message.startsWith('Ник:')) {
+        setActivity(null);
+        setNickError(true);
+        setMode('offline');
+        setSettingsOpen(true);
+        return;
+      }
       setActivity({ title: 'Не удалось выполнить действие', message: error.message, error: true });
     }
   }
@@ -106,25 +120,45 @@ function App() {
     window.launcher.setAuthMode(next).catch(error => setStatus(error.message));
   }
 
+  function chooseLanguage(next) {
+    setLanguage(next);
+    window.launcher.setLanguage(next).catch(error => setStatus(error.message));
+  }
+
+  function closeSettings() {
+    setSettingsClosing(true);
+    setTimeout(() => { setSettingsOpen(false); setSettingsClosing(false); }, 260);
+  }
+
+  function playSelected() {
+    if (mode === 'ely' && !data?.elyAccounts?.length) { setSettingsOpen(true); return; }
+    if (mode === 'offline' && !/^[A-Za-z0-9_]{3,16}$/.test(nick.trim())) {
+      setNickError(true);
+      setSettingsOpen(true);
+      return;
+    }
+    run('Запускаю игру', () => window.launcher.play({ packId: pack.id, mode, nick }));
+  }
+
   return <main className="app-shell">
     <header className="topbar">
       <div className="brand"><img className="brand-logo" src={logo} alt="" /><strong>LAA Launcher</strong></div>
       <div className="topbar-actions">
-        <button className="top-link" onClick={() => setSettingsOpen(!settingsOpen)}>Настройки</button>
+        <button className="top-link" onClick={() => setSettingsOpen(!settingsOpen)}>{t.settings}</button>
         <div className="window-controls">
-          <button onClick={() => window.launcher.windowControl('minimize')} aria-label="Свернуть">−</button>
-          <button onClick={() => window.launcher.windowControl('maximize')} aria-label="Развернуть">□</button>
-          <button onClick={() => window.launcher.windowControl('close')} aria-label="Закрыть">×</button>
+          <button onClick={() => window.launcher.windowControl('minimize')} aria-label={t.minimize}>−</button>
+          <button onClick={() => window.launcher.windowControl('maximize')} aria-label={t.maximize}>□</button>
+          <button onClick={() => window.launcher.windowControl('close')} aria-label={t.close}>×</button>
         </div>
       </div>
     </header>
 
     <aside className="sidebar">
-      <span className="section-label">СБОРКИ</span>
+      <span className="section-label">{t.packs}</span>
       <div className="pack-list">
         {data?.catalog.packs.map(item => <button key={item.id} className={`pack-item ${selected === item.id ? 'selected' : ''}`} onClick={() => setSelected(item.id)}>
           <span className="pack-dot" /><span className="pack-name">{item.name}</span>
-          <small>{data.installed[item.id] ? data.installed[item.id].version === item.version ? 'Установлена' : 'Есть обновление' : 'Не установлена'}</small>
+          <small>{data.installed[item.id] ? data.installed[item.id].version === item.version ? t.installed : t.updateAvailable : t.notInstalled}</small>
         </button>)}
       </div>
       <button className="discord-button" onClick={() => window.launcher.openDiscord()}>Discord ↗</button>
@@ -133,37 +167,40 @@ function App() {
     <section className="content">
       {pack ? <>
         <div className="splash" style={pack.splashImages?.length ? { backgroundImage: `linear-gradient(90deg, #00570de0, #004c0b77), url(${pack.splashImages[Math.floor(splashSeed * pack.splashImages.length)]})` } : undefined}>
-          <div className="splash-top"><span className="splash-label">{pack.subtitle || pack.name.toUpperCase()}</span><span className="version-badge">СБОРКА {pack.version}</span></div>
+          <div className="splash-top"><span className="splash-label">{pack.subtitle || pack.name.toUpperCase()}</span><span className="version-badge">{t.packVersion} {pack.version}</span></div>
           <h1>{splash}</h1>
         </div>
         <div className="launch-row">
-          <button className="play-button" onClick={() => mode === 'ely' && !data?.elyAccounts?.length ? setSettingsOpen(true) : run('Запускаю игру', () => window.launcher.play({ packId: pack.id, mode, nick }))}>
-            {mode === 'ely' && !data?.elyAccounts?.length ? 'Войти через Ely.by' : installed ? 'Играть' : 'Установить и играть'}
+          <button className="play-button" onClick={playSelected}>
+            {mode === 'ely' && !data?.elyAccounts?.length ? t.setupEly : installed ? t.play : t.installAndPlay}
           </button>
         </div>
-      </> : <div className="loading">Загружаю каталог сборок…</div>}
-      <div className="status"><span className="status-dot" />{status}</div>
+      </> : <div className="loading">{t.loadingCatalog}</div>}
+      <div className="status"><span className="status-dot" />{translateMessage(status, language)}</div>
     </section>
 
-    {settingsOpen && <div className="settings-scrim">
+    {settingsOpen && <div className={`settings-scrim ${settingsClosing ? 'closing' : ''}`}>
       <aside className="settings-panel">
-        <div className="settings-heading"><div><span className="section-label">ПАРАМЕТРЫ</span><h2>Настройки</h2></div><button onClick={() => setSettingsOpen(false)} aria-label="Закрыть настройки">×</button></div>
+        <div className="settings-heading"><div><span className="section-label">{t.parameters}</span><h2>{t.settings}</h2></div><button className="settings-close" onClick={closeSettings} aria-label={t.close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5 19 19M19 5 5 19" /></svg></button></div>
         <div className="settings-fields">
         <div className="mode-tabs">
-          <button className={mode === 'offline' ? 'active' : ''} onClick={() => chooseMode('offline')}>По нику</button>
+          <button className={mode === 'offline' ? 'active' : ''} onClick={() => chooseMode('offline')}>{t.byNick}</button>
           <button className={mode === 'ely' ? 'active' : ''} onClick={() => chooseMode('ely')}>Ely.by</button>
         </div>
         {mode === 'offline' ? <>
-          <label htmlFor="nick">НИК ИГРОКА</label>
-          <input id="nick" value={nick} maxLength="16" autoComplete="off" spellCheck="false" placeholder="Введи свой ник" onChange={e => setNick(e.target.value)} />
-          <p className="hint">Используй прежний ник — к нему привязан прогресс на сервере.</p>
+          <label htmlFor="nick">{t.playerNick}</label>
+          <input id="nick" value={nick} maxLength="16" autoComplete="off" spellCheck="false" placeholder={t.enterNick} aria-invalid={nickError} onChange={e => { setNick(e.target.value); setNickError(false); }} />
+          {nickError && <p className="field-error" role="alert">{t.nickError}</p>}
+          <p className="hint">{t.nickHint}</p>
         </> : <div className="ely-login">
-          {data?.elyAccounts?.length ? <><div className="account-name">Аккаунт: {data.elyAccounts[0]}</div><button onClick={connectEly}>Сменить аккаунт Ely.by</button></> : <><div className="account-name">Авторизация откроется в PineconeMC.</div><button onClick={connectEly}>Войти через Ely.by</button></>}
-          {elyStatus && <div className="ely-status">{elyStatus}</div>}
+          {data?.elyAccounts?.length ? <><div className="account-name">{t.account}: {data.elyAccounts[0]}</div><button onClick={connectEly}>{t.switchEly}</button></> : <><div className="account-name">{t.elyViaPinecone}</div><button onClick={connectEly}>{t.connectEly}</button></>}
+          {elyStatus && <div className="ely-status">{translateMessage(elyStatus, language)}</div>}
         </div>}
-        <label htmlFor="memory">ВЫДЕЛЕНО ОЗУ <b>{Math.round(memory / 1024)} ГБ</b></label>
+        <label htmlFor="memory">{t.memory} <b>{Math.round(memory / 1024)} {t.gb}</b></label>
         <input id="memory" type="range" min="2048" max="16384" step="1024" value={memory} onChange={e => setMemory(Number(e.target.value))} />
-        <button className="pinecone-settings" onClick={() => run('Открываю PineconeMC', () => window.launcher.openPinecone())}>Настройки PineconeMC ↗</button>
+        <label htmlFor="language">{t.language}</label>
+        <select id="language" className="language-select" value={language} onChange={e => chooseLanguage(e.target.value)}><option value="ru">Русский</option><option value="en">English</option></select>
+        <button className="pinecone-settings" onClick={() => run('Открываю PineconeMC', () => window.launcher.openPinecone())}>{t.pineconeSettings}</button>
         </div>
       </aside>
     </div>}
@@ -171,10 +208,10 @@ function App() {
     {activity && <div className="activity-backdrop">
       <div className="activity-card">
         <span className={`activity-indicator ${activity.error ? 'is-error' : ''}`} />
-        <h2>{activity.title}</h2>
-        <p>{activity.message}</p>
-        {activity.title === 'Обновляю лаунчер' && <small>Папка data с играми и настройками сохранится.</small>}
-        {activity.error && <button onClick={() => setActivity(null)}>Закрыть</button>}
+        <h2>{translateMessage(activity.title, language)}</h2>
+        <p>{translateMessage(activity.message, language)}</p>
+        {activity.title === 'Обновляю лаунчер' && <small>{t.dataPreserved}</small>}
+        {activity.error && <button onClick={() => setActivity(null)}>{t.close}</button>}
       </div>
     </div>}
   </main>;
