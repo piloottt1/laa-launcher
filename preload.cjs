@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('launcher', {
   getState: () => ipcRenderer.invoke('get-state'),
   refreshCatalog: () => ipcRenderer.invoke('refresh-catalog'),
   setMemory: (value) => ipcRenderer.invoke('set-memory', value),
+  setAuthMode: (mode) => ipcRenderer.invoke('set-auth-mode', mode),
   installPack: (id) => ipcRenderer.invoke('install-pack', id),
   updateAllPacks: () => ipcRenderer.invoke('update-all-packs'),
   updateLauncher: () => ipcRenderer.invoke('update-launcher'),
