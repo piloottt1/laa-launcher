@@ -20,10 +20,11 @@ button:disabled { opacity: .6; cursor: default; }
 .topbar-actions { display: flex; align-items: center; gap: 12px; -webkit-app-region: no-drag; }
 .top-link { color: #e4ffe0; background: #003e0bba; border: 0; border-radius: 9px; padding: 9px 15px; font-size: 12px; font-weight: 800; }
 .top-link:hover, .discord-button:hover { background: #005e13; }
-.window-controls { display: flex; gap: 5px; }
-.window-controls button { width: 32px; height: 32px; background: #00470dbb; border: 0; border-radius: 8px; color: white; font-size: 21px; line-height: 1; }
-.window-controls button:hover { background: #c6f494; color: #183918; }
-.window-controls button:last-child:hover { background: #e55e54; color: white; }
+.window-controls { display: flex; align-items: center; gap: 2px; }
+.window-controls button { width: 36px; height: 36px; display: grid; place-items: center; padding: 0; background: transparent; border: 0; border-radius: 8px; color: #d7f6d9; }
+.window-controls button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.window-controls button:hover { background: #d3ffc929; color: white; }
+.window-controls button:last-child:hover { background: #d94444; color: white; }
 .sidebar { padding: 22px 16px 24px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .section-label { color: #b9e98b; font-size: 10px; letter-spacing: .18em; font-weight: 800; }
 .pack-list { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; min-height: 80px; flex: 1; }
@@ -55,7 +56,7 @@ h1 { margin: 31px 0 12px; white-space: pre-line; font: 600 clamp(38px, 4.5vw, 69
 .settings-heading { display: flex; justify-content: space-between; align-items: start; margin-bottom: 50px; }
 .settings-fields { width: 100%; }
 .settings-heading h2 { font: 600 27px Unbounded, sans-serif; letter-spacing: -.05em; margin: 7px 0 0; }
-.settings-close { width: 40px; height: 40px; flex: 0 0 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 9px; background: #284b32; color: #e9ffe7; cursor: pointer; }
+.settings-close { position: absolute; z-index: 1; top: 24px; right: 24px; width: 48px; height: 48px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; background: transparent; color: #e9ffe7; cursor: pointer; }
 .settings-close:hover { background: #3e6b48; }
 .settings-close svg { display: block; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; pointer-events: none; }
 .language-select { width: 100%; height: 47px; padding: 0 13px; border: 1px solid #57715b; border-radius: 8px; background: #0d1e15; color: white; font: inherit; cursor: pointer; }

@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "launcher": {
-    "version": "0.3.3",
-    "url": "https://github.com/piloottt1/laa-packs/releases/download/launcher-v0.3.3/LAA-Launcher-v0.3.3.zip",
+    "version": "0.3.4",
+    "url": "https://github.com/piloottt1/laa-packs/releases/download/launcher-v0.3.4/LAA-Launcher-v0.3.4.zip",
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
   },
   "packs": [

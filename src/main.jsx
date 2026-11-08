@@ -150,9 +150,9 @@ function App() {
       <div className="topbar-actions">
         <button className="top-link" onClick={() => setSettingsOpen(!settingsOpen)}>{t.settings}</button>
         <div className="window-controls">
-          <button onClick={() => window.launcher.windowControl('minimize')} aria-label={t.minimize}>−</button>
-          <button onClick={() => window.launcher.windowControl('maximize')} aria-label={t.maximize}>□</button>
-          <button onClick={() => window.launcher.windowControl('close')} aria-label={t.close}>×</button>
+          <button onClick={() => window.launcher.windowControl('minimize')} aria-label={t.minimize} title={t.minimize}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17h14" /></svg></button>
+          <button onClick={() => window.launcher.windowControl('maximize')} aria-label={t.maximize} title={t.maximize}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1.5" /></svg></button>
+          <button onClick={() => window.launcher.windowControl('close')} aria-label={t.close} title={t.close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg></button>
         </div>
       </div>
     </header>
@@ -184,8 +184,9 @@ function App() {
     </section>
 
     {settingsOpen && <div className={`settings-scrim ${settingsClosing ? 'closing' : ''}`}>
+      <button className="settings-close" onClick={closeSettings} aria-label={t.close} title={t.close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5 19 19M19 5 5 19" /></svg></button>
       <aside className="settings-panel">
-        <div className="settings-heading"><div><span className="section-label">{t.parameters}</span><h2>{t.settings}</h2></div><button className="settings-close" onClick={closeSettings} aria-label={t.close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5 19 19M19 5 5 19" /></svg></button></div>
+        <div className="settings-heading"><div><span className="section-label">{t.parameters}</span><h2>{t.settings}</h2></div></div>
         <div className="settings-fields">
         <div className="mode-tabs">
           <button className={mode === 'offline' ? 'active' : ''} onClick={() => chooseMode('offline')}>{t.byNick}</button>
