@@ -1,10 +1,10 @@
 # LAA Launcher
 
-Портативный лаунчер сборок Minecraft на Electron и PineconeMC. Поддерживает вход по нику, выбор памяти, автоматическое обновление лаунчера и установленных сборок. Java 8, Java 25 и PineconeMC входят в выпуск. Публичный каталог сборок: [LAA Packs](https://github.com/piloottt1/laa-packs).
+Портативный лаунчер сборок Minecraft на Electron и PineconeMC. Поддерживает вход по нику и Ely.by, выбор памяти, автоматическое обновление лаунчера и установленных сборок. Java 8, Java 25 и изменённый PineconeMC входят в выпуск. Публичный каталог сборок: [LAA Packs](https://github.com/piloottt1/laa-packs). Исходники PineconeMC для входа через Ely.by: [LAA Pinecone Backend](https://github.com/piloottt1/laa-pinecone).
 
 ## Разработка
 
-Для сборки нужны Windows и Node.js 24. Скопируйте portable-версию PineconeMC в `vendor/pinecone`, Temurin JRE 8 в `vendor/java8`, Temurin JRE 25 в `vendor/java25`. Затем:
+Для сборки нужны Windows и Node.js 24. Скопируйте portable-сборку [LAA Pinecone Backend](https://github.com/piloottt1/laa-pinecone) в `vendor/pinecone`, Temurin JRE 8 в `vendor/java8`, Temurin JRE 25 в `vendor/java25`. Затем:
 
 ```powershell
 npm ci
@@ -22,4 +22,5 @@ npm run build
 Перед публикацией архива сборки удалите личные сохранения, карты, скриншоты и данные входа.
 
 PineconeMC: <https://github.com/ElyPrismLauncher/Launcher>  
+Изменённый PineconeMC: <https://github.com/piloottt1/laa-pinecone>
 Temurin JRE: <https://adoptium.net/>

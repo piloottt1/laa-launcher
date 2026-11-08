@@ -12,6 +12,7 @@ function App() {
   const [mode, setMode] = useState('offline');
   const [language, setLanguage] = useState('ru');
   const [elyStatus, setElyStatus] = useState('');
+  const [elyStartStamp, setElyStartStamp] = useState(null);
   const [nick, setNick] = useState('');
   const [nickError, setNickError] = useState(false);
   const [memory, setMemory] = useState(6144);
@@ -66,16 +67,17 @@ function App() {
   }, [memory, data]);
 
   useEffect(() => {
-    if (!settingsOpen || mode !== 'ely' || data?.elyAccounts?.length) return;
+    if (!settingsOpen || mode !== 'ely' || elyStartStamp === null) return;
     const timer = setInterval(() => window.launcher.getState().then(next => {
-      if (next.elyAccounts?.length) {
+      if (next.elyAccounts?.length && next.elyAccountsUpdatedAt > elyStartStamp) {
         setData(next);
-        setElyStatus('Аккаунт подключён');
+        setElyStatus(copy[language].accountConnected);
         setStatus(`Ely.by: ${next.elyAccounts[0]}`);
+        setElyStartStamp(null);
       }
     }).catch(() => {}), 2000);
     return () => clearInterval(timer);
-  }, [settingsOpen, mode, data?.elyAccounts?.length]);
+  }, [settingsOpen, mode, elyStartStamp, language]);
 
   const pack = useMemo(() => data?.catalog.packs.find(item => item.id === selected), [data, selected]);
   const installed = pack && data?.installed[pack.id];
@@ -104,15 +106,17 @@ function App() {
   }
 
   async function connectEly() {
-    setElyStatus('Открываю вход Ely.by…');
-    const result = await window.launcher.openPinecone();
+    setElyStatus(t.openingEly);
+    setElyStartStamp(data?.elyAccountsUpdatedAt || 0);
+    const result = await window.launcher.openElyLogin();
     if (result.ok === false) {
+      setElyStartStamp(null);
       setStatus(result.error);
       setElyStatus(result.error);
       return;
     }
-    setElyStatus('Ожидаю завершения входа в PineconeMC…');
-    setStatus('Ожидаю входа Ely.by в PineconeMC…');
+    setElyStatus(t.waitingEly);
+    setStatus(t.waitingElyStatus);
   }
 
   function chooseMode(next) {

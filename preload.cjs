@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('launcher', {
   updateLauncher: () => ipcRenderer.invoke('update-launcher'),
   play: (options) => ipcRenderer.invoke('play', options),
   openPinecone: () => ipcRenderer.invoke('open-pinecone'),
+  openElyLogin: () => ipcRenderer.invoke('open-ely-login'),
   openDiscord: () => ipcRenderer.invoke('open-discord'),
   windowControl: (action) => ipcRenderer.invoke('window-control', action),
   onStatus: (callback) => {
