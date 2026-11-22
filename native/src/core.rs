@@ -51,14 +51,15 @@ pub fn local_translations(paths: &Paths, lang: &str) -> Value {
     let local = paths.root.join(format!("native/config/i18n/{lang}.json"));
     let bundled = paths.root.join(format!("config/i18n/{lang}.json"));
     let cached = paths.data.join(format!("i18n/{lang}.json"));
-    [cached, bundled, local]
-        .into_iter()
-        .find_map(|p| {
-            fs::read(p)
-                .ok()
-                .and_then(|v| serde_json::from_slice(&v).ok())
-        })
-        .unwrap_or_else(|| json!({}))
+    let mut merged = serde_json::Map::new();
+    for path in [local, bundled, cached] {
+        if let Ok(bytes) = fs::read(path) {
+            if let Ok(Value::Object(entries)) = serde_json::from_slice::<Value>(&bytes) {
+                merged.extend(entries);
+            }
+        }
+    }
+    Value::Object(merged)
 }
 pub fn refresh_translations(paths: &Paths, config: &AppConfig, lang: &str) -> Result<Value> {
     let relative = config.translations.get(lang).context("languageMissing")?;

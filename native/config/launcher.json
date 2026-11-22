@@ -3,7 +3,6 @@
   "updatesManifest": "launcher-native.json",
   "elyClientId": "laa-launcher3",
   "discordUrl": "https://discord.gg/wweVSEV5ng",
-  "uiScale": 1.0,
   "translations": {
     "ru": "i18n/ru.json",
     "en": "i18n/en.json"

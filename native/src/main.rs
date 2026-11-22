@@ -14,13 +14,36 @@ use std::thread;
 
 slint::include_modules!();
 
+#[cfg(target_os = "windows")]
+fn round_window(ui: &AppWindow) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = ui.window().window_handle();
+    let Ok(handle) = handle.window_handle() else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const u32, size: u32) -> i32;
+    }
+    let preference = 2u32; // DWMWCP_ROUND
+    let no_border = 0xffff_fffeu32; // DWMWA_COLOR_NONE
+    unsafe {
+        DwmSetWindowAttribute(handle.hwnd.get(), 33, &preference, std::mem::size_of_val(&preference) as u32);
+        DwmSetWindowAttribute(handle.hwnd.get(), 34, &no_border, std::mem::size_of_val(&no_border) as u32);
+    }
+}
+
 fn apply_texts(ui: &AppWindow, paths: &Paths) {
     let lang = if ui.get_english() { "en" } else { "ru" };
     let t = |key| core::tr(paths, lang, key, &[]).into();
     ui.set_tr(Texts {
         packs: t("packs"),
         settings: t("settings"),
+        parameters: t("parameters"),
         play: t("play"),
+        install_and_play: t("installAndPlay"),
+        setup_ely: t("setupEly"),
+        pack_version: t("packVersion"),
         wait: t("wait"),
         not_installed: t("notInstalled"),
         nickname: t("nickname"),
@@ -126,14 +149,15 @@ fn present_catalog(ui: &slint::Weak<AppWindow>, paths: &Paths, catalog: &Catalog
     });
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    std::env::set_var("SLINT_BACKEND", "winit-software");
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        std::env::set_var("SLINT_BACKEND", "winit");
+    }
     let paths = Paths::discover()?;
     let config = AppConfig::load(&paths)?;
     if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
-        std::env::set_var(
-            "SLINT_SCALE_FACTOR",
-            config.ui_scale.unwrap_or(1.0).to_string(),
-        );
+        if let Some(scale) = config.ui_scale {
+            std::env::set_var("SLINT_SCALE_FACTOR", scale.to_string());
+        }
     }
     if std::env::args().any(|arg| arg == "--check-catalog") {
         let (catalog, online) = core::load_catalog(&paths, &config)?;
@@ -505,6 +529,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = std::process::Command::new("xdg-open")
             .arg(&config.discord_url)
             .spawn();
+    });
+    ui.show()?;
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(16), move || {
+        if let Some(ui) = weak.upgrade() {
+            use slint::winit_030::WinitWindowAccessor;
+            if let Some(Some(monitor)) = ui.window().with_winit_window(|window| window.current_monitor()) {
+                let size = monitor.size();
+                let width = ((size.width as f32 * 0.4).round() as u32).clamp(900, 1536);
+                let height = (width * 2 / 3).min((size.height as f32 * 0.85) as u32);
+                ui.window().set_size(slint::PhysicalSize::new(width, height));
+                let position = monitor.position();
+                ui.window().set_position(slint::PhysicalPosition::new(
+                    position.x + (size.width as i32 - width as i32) / 2,
+                    position.y + (size.height as i32 - height as i32) / 2,
+                ));
+            }
+            #[cfg(target_os = "windows")]
+            round_window(&ui);
+        }
     });
     ui.run()?;
     Ok(())

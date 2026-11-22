@@ -3,7 +3,7 @@ import "assets/Unbounded.ttf";
 
 export struct PackView { id: string, name: string, subtitle: string, description: string, version: string, installed-version: string, installed: bool }
 export struct Texts {
-    packs: string, settings: string, play: string, wait: string,
+    packs: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
     not-installed: string, nickname: string, nickname-placeholder: string,
     nickname-hint: string, memory: string, account: string, offline: string,
     ely-login: string, pinecone-settings: string, no-ely-account: string,
@@ -15,12 +15,28 @@ export struct Texts {
 component DarkButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
+    in property <float> zoom: 1;
     callback clicked;
-    height: 42px;
-    border-radius: 9px;
-    background: active ? #3b5b44 : #10281c;
-    Text { text: root.label; color: #edffed; font-size: 12px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-    TouchArea { clicked => { root.clicked(); } }
+    height: 42px * zoom;
+    border-radius: 9px * zoom;
+    background: active ? (hit.has-hover ? #4a7054 : #3b5b44) : (hit.has-hover ? #1d3e2b : #10281c);
+    animate background { duration: 120ms; }
+    Text { text: root.label; color: #edffed; font-size: 12px * zoom; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+    hit := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component WindowControl inherits Rectangle {
+    in property <int> kind;
+    in property <float> zoom: 1;
+    callback clicked;
+    width: 36px * zoom; height: 36px * zoom;
+    border-radius: 8px * zoom;
+    background: hit.has-hover ? (kind == 2 ? #d94444 : #d3ffc929) : transparent;
+    animate background { duration: 120ms; }
+    if kind == 0: Image { x: 9px * zoom; y: 9px * zoom; width: 18px * zoom; height: 18px * zoom; source: @image-url("assets/minimize.svg"); }
+    if kind == 1: Image { x: 9px * zoom; y: 9px * zoom; width: 18px * zoom; height: 18px * zoom; source: @image-url("assets/maximize.svg"); }
+    if kind == 2: Image { x: 9px * zoom; y: 9px * zoom; width: 18px * zoom; height: 18px * zoom; source: @image-url("assets/close.svg"); }
+    hit := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 export component AppWindow inherits Window {
@@ -30,7 +46,7 @@ export component AppWindow inherits Window {
     resize-border-width: 6px;
     preferred-width: 1020px; preferred-height: 680px;
     min-width: 900px; min-height: 620px;
-    background: #007712;
+    background: #005b0c;
     default-font-family: "Manrope";
     in property <[PackView]> packs;
     in-out property <int> selected-index: 0;
@@ -44,103 +60,130 @@ export component AppWindow inherits Window {
     in property <bool> busy: false;
     in property <string> ely-account: "";
     in property <Texts> tr;
+    property <float> k: Math.min(1.6, Math.min(root.width / 1020px, root.height / 680px));
     callback play(); callback save-settings(string, int, bool, bool);
     callback login-ely(); callback open-pinecone(); callback open-discord();
     callback selected(int); callback language-changed(bool); callback memory-dragged(float);
 
-    Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(155deg, #005b0c 0%, #007b0b 57%, #00bf13 100%); }
+    Rectangle { width: parent.width; height: parent.height; background: settings-open ? @linear-gradient(145deg, #173624 0%, #13291c 70%, #0d2115 100%) : @linear-gradient(155deg, #005b0c 0%, #007b0b 57%, #00bf13 100%); }
+    canvas := Rectangle {
+    x: 0px;
+    y: 0px;
+    width: root.width;
+    height: root.height;
+    clip: true;
+    background: transparent;
     Rectangle {
-        x: 0px; y: 0px; width: root.width; height: 78px; background: transparent;
+        x: 0px * root.k; y: 0px * root.k; width: canvas.width; height: 78px * root.k; background: transparent;
         WindowMoveArea {
-            Image { x: 18px; y: 14px; width: 51px; height: 51px; source: @image-url("assets/laa-icon.png"); image-fit: contain; }
-            Text { x: 82px; y: 26px; text: "LAA Launcher"; color: white; font-family: "Unbounded"; font-weight: 700; font-size: 20px; }
+            Image { x: 18px * root.k; y: 14px * root.k; width: 51px * root.k; height: 51px * root.k; source: @image-url("assets/laa-icon.png"); image-fit: contain; }
+            Text { x: 82px * root.k; y: 26px * root.k; text: "LAA Launcher"; color: white; font-family: "Unbounded"; font-weight: 700; font-size: 20px * root.k; }
         }
-        DarkButton { x: parent.width - 268px; y: 21px; width: 122px; height: 36px; label: tr.settings; clicked => { root.settings-open = true; } }
-        DarkButton { x: parent.width - 136px; y: 21px; width: 36px; height: 36px; label: "−"; clicked => { root.minimized = true; } }
-        DarkButton { x: parent.width - 92px; y: 21px; width: 36px; height: 36px; label: "□"; clicked => { root.maximized = !root.maximized; } }
-        DarkButton { x: parent.width - 48px; y: 21px; width: 36px; height: 36px; label: "×"; clicked => { root.close(); } }
+        DarkButton { zoom: root.k; x: parent.width - 274px * root.k; y: 21px * root.k; width: 122px * root.k; height: 36px * root.k; label: tr.settings; clicked => { root.settings-open = true; } }
+        WindowControl { x: parent.width - 140px * root.k; y: 21px * root.k; zoom: root.k; kind: 0; clicked => { root.minimized = true; } }
+        WindowControl { x: parent.width - 102px * root.k; y: 21px * root.k; zoom: root.k; kind: 1; clicked => { root.maximized = !root.maximized; } }
+        WindowControl { x: parent.width - 64px * root.k; y: 21px * root.k; zoom: root.k; kind: 2; clicked => { root.close(); } }
     }
-    Text { x: 16px; y: 102px; text: tr.packs; color: #b9e98b; font-size: 10px; font-weight: 800; }
+    Text { x: 16px * root.k; y: 102px * root.k; text: tr.packs; color: #b9e98b; font-size: 10px * root.k; font-weight: 800; }
     Flickable {
-        x: 16px; y: 132px; width: 220px; height: root.height - 280px;
-        content-height: packs.length * 88px;
+        x: 16px * root.k; y: 132px * root.k; width: 220px * root.k; height: canvas.height - 280px * root.k;
+        content-height: packs.length * 88px * root.k;
         for item[index] in packs: Rectangle {
-            x: 0px; y: index * 88px; width: 220px; height: 76px; border-radius: 13px;
-            border-width: selected-index == index ? 2px : 1px;
+            x: 0px * root.k; y: index * 88px * root.k; width: 220px * root.k; height: 76px * root.k; border-radius: 13px * root.k;
+            border-width: selected-index == index ? 2px * root.k : 1px * root.k;
             border-color: selected-index == index ? #65ed82 : #3aa74c;
-            background: selected-index == index ? #063e15 : #004312;
-            Rectangle { x: 14px; y: 18px; width: 7px; height: 7px; border-radius: 4px; background: #b5f794; }
-            Text { x: 32px; y: 12px; width: 175px; text: item.name; color: white; font-size: 12px; font-weight: 800; }
-            Text { x: 32px; y: 45px; width: 175px; text: item.installed ? item.installed-version : tr.not-installed; color: #afd5ab; font-size: 10px; }
-            TouchArea { clicked => { root.selected-index = index; root.selected(index); } }
+            background: item-hit.has-hover ? #185a27 : selected-index == index ? #063e15 : #004312;
+            animate background { duration: 120ms; }
+            Rectangle { x: 14px * root.k; y: 18px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: #b5f794; }
+            Text { x: 32px * root.k; y: 12px * root.k; width: 175px * root.k; text: item.name; color: white; font-size: 12px * root.k; font-weight: 800; }
+            Text { x: 32px * root.k; y: 45px * root.k; width: 175px * root.k; text: item.installed ? item.installed-version : tr.not-installed; color: #afd5ab; font-size: 10px * root.k; }
+            item-hit := TouchArea { mouse-cursor: pointer; clicked => { root.selected-index = index; root.selected(index); } }
         }
     }
-    Text { x: 16px; y: root.height - 60px; width: 120px; height: 30px; text: "Discord ↗"; color: #e6ffe1; font-size: 12px; font-weight: 800; vertical-alignment: center;
-        TouchArea { clicked => { root.open-discord(); } }
+    Rectangle { x: 16px * root.k; y: canvas.height - 66px * root.k; width: 128px * root.k; height: 40px * root.k; border-radius: 9px * root.k; background: discord-hit.has-hover ? #005e13 : #003e0bba;
+        animate background { duration: 120ms; }
+        Text { text: "Discord ↗"; color: #e6ffe1; font-size: 12px * root.k; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+        discord-hit := TouchArea { mouse-cursor: pointer; clicked => { root.open-discord(); } }
     }
     Rectangle {
-        x: 261px; y: 118px; width: root.width - 290px; height: root.height - 320px;
-        border-radius: 21px; clip: true; background: @linear-gradient(135deg, #064b14 0%, #008115 100%);
-        border-width: 1px; border-color: #4b9b57;
-        Rectangle { width: parent.width; height: parent.height; background: @radial-gradient(circle 320px at 620px 30px, #65ed8145 0%, #65ed8100 100%); }
-        Text { x: 43px; y: 60px; text: packs.length > selected-index ? packs[selected-index].subtitle.to-uppercase() : "LAA"; color: #d4ffac; font-size: 10px; font-weight: 800; }
-        Rectangle { x: 262px; y: 42px; width: 143px; height: 36px; border-radius: 18px; border-width: 1px; border-color: #4a7f4f; background: #1b3823;
-            Text { text: packs.length > selected-index ? packs[selected-index].version : ""; color: #edffdf; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-        }
-        Rectangle { x: 43px; y: 96px; width: parent.width - 86px; height: 180px; background: transparent;
-            Text { x: 0px; y: 0px; width: parent.width; height: parent.height; text: splash; color: white; font-family: "Unbounded"; font-size: 47px; font-weight: 700; wrap: word-wrap; horizontal-alignment: left; vertical-alignment: center; }
-        }
-        Text { x: 43px; y: parent.height - 75px; width: parent.width - 86px; text: packs.length > selected-index ? packs[selected-index].description : ""; color: #d4ffdf; font-size: 13px; wrap: word-wrap; }
-    }
-    Rectangle {
-        x: 383px; y: root.height - 176px; width: 330px; height: 88px; border-radius: 12px; background: #b8ed85;
-        Text { text: busy ? tr.wait : tr.play; color: #143d14; font-family: "Unbounded"; font-size: 23px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-        TouchArea { enabled: !busy; clicked => { root.play(); } }
-    }
-    Rectangle { x: 261px; y: root.height - 65px; width: 7px; height: 7px; border-radius: 4px; background: #d7ff9f; }
-    Text { x: 276px; y: root.height - 72px; width: root.width - 300px; height: 23px; text: status; color: #e1f8de; font-size: 11px; vertical-alignment: center; }
+        x: 261px * root.k; y: 118px * root.k; width: canvas.width - 290px * root.k; height: canvas.height - 320px * root.k;
+        border-radius: 21px * root.k; clip: true; background: @linear-gradient(140deg, #064b14 0%, #008115 100%);
+        border-width: 1px * root.k; border-color: #4b9b57;
+        Rectangle { width: parent.width; height: parent.height; background: @radial-gradient(circle 320px * root.k at parent.width * 0.85 30px * root.k, #65ed8145 0%, #65ed8100 100%); }
 
+        Rectangle { x: 43px * root.k; y: 59px * root.k; width: 23px * root.k; height: 1px * root.k; background: #d4ffac; }
+        Text { x: 77px * root.k; y: 49px * root.k; height: 36px * root.k; text: packs.length > selected-index ? packs[selected-index].subtitle.to-uppercase() : "LAA"; color: #d4ffac; font-size: 10px * root.k; font-weight: 800; vertical-alignment: center; }
+        Rectangle { x: 238px * root.k; y: 42px * root.k; width: 150px * root.k; height: 36px * root.k; border-radius: 18px * root.k; border-width: 1px * root.k; border-color: #4a7f4f; background: #1b3823;
+            Text { text: packs.length > selected-index ? tr.pack-version + " " + packs[selected-index].version : ""; color: #edffdf; font-size: 10px * root.k; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        Rectangle { x: 43px * root.k; y: 96px * root.k; width: parent.width - 86px * root.k; height: 180px * root.k; background: transparent;
+            Text { x: 0px * root.k; y: 0px * root.k; width: parent.width; height: parent.height; text: splash; color: white; font-family: "Unbounded"; font-size: 54px * root.k; font-weight: 700; wrap: word-wrap; horizontal-alignment: left; vertical-alignment: center; }
+        }
+    }
     Rectangle {
-        x: 0px; y: settings-open ? 0px : -root.height; width: root.width; height: root.height;
+        x: 261px * root.k + (canvas.width - 290px * root.k - 330px * root.k) / 2; y: canvas.height - 176px * root.k; width: 330px * root.k; height: 76px * root.k; border-radius: 12px * root.k; background: play-hit.has-hover && !busy ? #c7fa99 : #b8ed85;
+        animate background { duration: 120ms; }
+        Text { text: busy ? tr.wait : ely-mode && ely-account == "" ? tr.setup-ely : packs.length > selected-index && !packs[selected-index].installed ? tr.install-and-play : tr.play; color: #143d14; font-family: "Unbounded"; font-size: 21px * root.k; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        play-hit := TouchArea { enabled: !busy; mouse-cursor: pointer; clicked => { root.play(); } }
+    }
+    Rectangle { x: 261px * root.k; y: canvas.height - 65px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: #d7ff9f; }
+    Text { x: 276px * root.k; y: canvas.height - 72px * root.k; width: canvas.width - 300px * root.k; height: 23px * root.k; text: status; color: #e1f8de; font-size: 11px * root.k; vertical-alignment: center; }
+
+    settings-screen := Rectangle {
+        x: 0px; y: -canvas.height; width: canvas.width; height: canvas.height;
         background: @linear-gradient(145deg, #173624 0%, #13291c 70%, #0d2115 100%);
-        animate y { duration: 260ms; }
-        Text { x: (parent.width - 460px) / 2; y: 45px; text: tr.settings; color: white; font-family: "Unbounded"; font-size: 27px; font-weight: 700; }
-        DarkButton { x: parent.width - 72px; y: 24px; width: 48px; height: 48px; label: "×"; clicked => { root.settings-open = false; root.save-settings(root.nickname, root.memory-mb, root.ely-mode, root.english); } }
+        Text { x: (parent.width - 460px * root.k) / 2; y: 44px * root.k; text: tr.parameters; color: #b9e98b; font-size: 10px * root.k; font-weight: 800; }
+        Text { x: (parent.width - 460px * root.k) / 2; y: 65px * root.k; text: tr.settings; color: white; font-family: "Unbounded"; font-size: 27px * root.k; font-weight: 700; }
+        Rectangle { x: parent.width - 72px * root.k; y: 24px * root.k; width: 48px * root.k; height: 48px * root.k; border-radius: 10px * root.k; background: close-hit.has-hover ? #3e6b48 : transparent;
+            animate background { duration: 120ms; }
+            Image { x: 15px * root.k; y: 15px * root.k; width: 18px * root.k; height: 18px * root.k; source: @image-url("assets/close.svg"); }
+            close-hit := TouchArea { mouse-cursor: pointer; clicked => { root.settings-open = false; root.save-settings(root.nickname, root.memory-mb, root.ely-mode, root.english); } }
+        }
         Rectangle {
-            x: (parent.width - 460px) / 2; y: 145px; width: 460px; height: parent.height - 180px; background: transparent;
-            Text { x: 0px; y: 0px; text: tr.account; color: #cde8ce; font-size: 10px; font-weight: 800; }
-            Rectangle { x: 0px; y: 29px; width: 460px; height: 46px; border-radius: 10px; background: #112219;
-                DarkButton { x: 4px; y: 4px; width: 224px; height: 38px; label: tr.offline; active: !ely-mode; clicked => { root.ely-mode = false; } }
-                DarkButton { x: 232px; y: 4px; width: 224px; height: 38px; label: "Ely.by"; active: ely-mode; clicked => { root.ely-mode = true; } }
+            x: (parent.width - 460px * root.k) / 2; y: 145px * root.k; width: 460px * root.k; height: parent.height - 180px * root.k; background: transparent;
+            Rectangle { x: 0px * root.k; y: 0px * root.k; width: 460px * root.k; height: 46px * root.k; border-radius: 10px * root.k; background: #112219;
+                DarkButton { zoom: root.k; x: 4px * root.k; y: 4px * root.k; width: 224px * root.k; height: 38px * root.k; label: tr.offline; active: !ely-mode; clicked => { root.ely-mode = false; } }
+                DarkButton { zoom: root.k; x: 232px * root.k; y: 4px * root.k; width: 224px * root.k; height: 38px * root.k; label: "Ely.by"; active: ely-mode; clicked => { root.ely-mode = true; } }
             }
             if !ely-mode: Rectangle {
-                x: 0px; y: 102px; width: 460px; height: 122px; background: transparent;
-                Text { x: 0px; y: 0px; text: tr.nickname; color: #cde8ce; font-size: 10px; font-weight: 800; }
-                Rectangle { x: 0px; y: 22px; width: 460px; height: 52px; border-radius: 8px; border-width: 1px; border-color: #57715b; background: #0d1e15;
-                    Text { x: 15px; y: 0px; text: root.nickname == "" ? tr.nickname-placeholder : ""; color: #718777; font-size: 14px; vertical-alignment: center; }
-                    TextInput { x: 15px; y: 0px; width: parent.width - 30px; height: parent.height; text <=> root.nickname; color: white; font-size: 14px; vertical-alignment: center; }
+                x: 0px * root.k; y: 75px * root.k; width: 460px * root.k; height: 122px * root.k; background: transparent;
+                Text { x: 0px * root.k; y: 0px * root.k; text: tr.nickname; color: #cde8ce; font-size: 10px * root.k; font-weight: 800; }
+                Rectangle { x: 0px * root.k; y: 22px * root.k; width: 460px * root.k; height: 52px * root.k; border-radius: 8px * root.k; border-width: 1px * root.k; border-color: #57715b; background: #0d1e15;
+                    Text { x: 15px * root.k; y: 0px * root.k; text: root.nickname == "" ? tr.nickname-placeholder : ""; color: #718777; font-size: 14px * root.k; vertical-alignment: center; }
+                    TextInput { x: 15px * root.k; y: 0px * root.k; width: parent.width - 30px * root.k; height: parent.height; text <=> root.nickname; color: white; font-size: 14px * root.k; vertical-alignment: center; }
                 }
-                Text { x: 0px; y: 85px; width: 460px; text: tr.nickname-hint; color: #9bb9a1; font-size: 11px; wrap: word-wrap; }
+                Text { x: 0px * root.k; y: 85px * root.k; width: 460px * root.k; text: tr.nickname-hint; color: #9bb9a1; font-size: 11px * root.k; wrap: word-wrap; }
             }
             if ely-mode: Rectangle {
-                x: 0px; y: 102px; width: 460px; height: 122px; background: transparent;
-                Text { x: 0px; y: 0px; text: ely-account == "" ? tr.no-ely-account : ely-account; color: #cde8ce; font-size: 12px; }
-                DarkButton { x: 0px; y: 38px; width: 460px; height: 46px; label: tr.ely-login; active: true; clicked => { root.login-ely(); } }
+                x: 0px * root.k; y: 75px * root.k; width: 460px * root.k; height: 122px * root.k; background: transparent;
+                Text { x: 0px * root.k; y: 0px * root.k; text: ely-account == "" ? tr.no-ely-account : ely-account; color: #cde8ce; font-size: 12px * root.k; }
+                DarkButton { zoom: root.k; x: 0px * root.k; y: 38px * root.k; width: 460px * root.k; height: 46px * root.k; label: tr.ely-login; active: true; clicked => { root.login-ely(); } }
             }
-            Text { x: 0px; y: 246px; text: tr.memory; color: #cde8ce; font-size: 10px; font-weight: 800; }
-            Text { x: 405px; y: 246px; width: 55px; text: (Math.max(2048, Math.min(16384, memory-mb)) / 1024) + " GB"; color: #cde8ce; font-size: 10px; horizontal-alignment: right; }
-            Rectangle { x: 2px; y: 282px; width: 456px; height: 6px; border-radius: 3px; background: #4d5550;
-                Rectangle { width: (Math.max(2048, Math.min(16384, root.memory-mb)) - 2048) * parent.width / 14336; height: 6px; border-radius: 3px; background: #b8ed85; }
+            Text { x: 0px * root.k; y: 217px * root.k; text: tr.memory; color: #cde8ce; font-size: 10px * root.k; font-weight: 800; }
+            Text { x: 405px * root.k; y: 217px * root.k; width: 55px * root.k; text: (Math.max(2048, Math.min(16384, memory-mb)) / 1024) + " GB"; color: #cde8ce; font-size: 10px * root.k; horizontal-alignment: right; }
+            Rectangle { x: 10px * root.k; y: 253px * root.k; width: 440px * root.k; height: 6px * root.k; border-radius: 3px * root.k; background: #4d5550;
+                Rectangle { x: 0px; y: 0px; width: (Math.max(2048, Math.min(16384, root.memory-mb)) - 2048) * parent.width / 14336; height: parent.height; border-radius: 3px * root.k; background: #b8ed85; }
             }
-            Rectangle { x: (Math.max(2048, Math.min(16384, root.memory-mb)) - 2048) * 456px / 14336 - 3px; y: 275px; width: 20px; height: 20px; border-radius: 10px; background: #b8ed85; }
-            slider-touch := TouchArea { x: 0px; y: 267px; width: 460px; height: 28px;
-                clicked => { root.memory-dragged(slider-touch.mouse-x / 460px); }
-                moved => { if slider-touch.pressed { root.memory-dragged(slider-touch.mouse-x / 460px); } }
+            Rectangle { x: (Math.max(2048, Math.min(16384, root.memory-mb)) - 2048) * 440px * root.k / 14336; y: 246px * root.k; width: 20px * root.k; height: 20px * root.k; border-radius: 10px * root.k; background: #b8ed85; }
+            slider-touch := TouchArea { x: 0px * root.k; y: 238px * root.k; width: 460px * root.k; height: 28px * root.k;
+                mouse-cursor: pointer;
+                clicked => { root.memory-dragged((slider-touch.mouse-x - 10px * root.k) / (440px * root.k)); }
+                moved => { if slider-touch.pressed { root.memory-dragged((slider-touch.mouse-x - 10px * root.k) / (440px * root.k)); } }
             }
-            Text { x: 0px; y: 321px; text: tr.language; color: #cde8ce; font-size: 10px; font-weight: 800; }
-            DarkButton { x: 0px; y: 345px; width: 224px; height: 42px; label: "Русский"; active: !english; clicked => { root.english = false; root.language-changed(false); } }
-            DarkButton { x: 236px; y: 345px; width: 224px; height: 42px; label: "English"; active: english; clicked => { root.english = true; root.language-changed(true); } }
-            DarkButton { x: 0px; y: 410px; width: 460px; height: 42px; label: tr.pinecone-settings; active: true; clicked => { root.open-pinecone(); } }
+            Text { x: 0px * root.k; y: 292px * root.k; text: tr.language; color: #cde8ce; font-size: 10px * root.k; font-weight: 800; }
+            DarkButton { zoom: root.k; x: 0px * root.k; y: 316px * root.k; width: 224px * root.k; height: 42px * root.k; label: "Русский"; active: !english; clicked => { root.english = false; root.language-changed(false); } }
+            DarkButton { zoom: root.k; x: 236px * root.k; y: 316px * root.k; width: 224px * root.k; height: 42px * root.k; label: "English"; active: english; clicked => { root.english = true; root.language-changed(true); } }
+            DarkButton { zoom: root.k; x: 0px * root.k; y: 381px * root.k; width: 460px * root.k; height: 42px * root.k; label: tr.pinecone-settings; active: true; clicked => { root.open-pinecone(); } }
         }
+    }
+    states [
+        opened when root.settings-open: {
+            settings-screen.y: 0px;
+            in-out { animate settings-screen.y { duration: 260ms; easing: ease-in-out; } }
+        }
+        closed when !root.settings-open: {
+            settings-screen.y: -canvas.height;
+        }
+    ]
     }
 }
