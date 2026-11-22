@@ -53,6 +53,8 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         account: t("account"),
         offline: t("offline"),
         ely_login: t("elyLogin"),
+        ely_switch: t("switchEly"),
+        ely_connected: t("elyConnectedShort"),
         pinecone_settings: t("pineconeSettings"),
         no_ely_account: t("noElyAccount"),
         language: t("language"),
@@ -65,6 +67,8 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         catalog_error: t("catalogError"),
         update_error: t("updateError"),
         ely_opened: t("elyOpened"),
+        close: t("close"),
+        data_preserved: t("dataPreserved"),
     });
 }
 fn language(english: &AtomicBool) -> &'static str {
@@ -100,8 +104,41 @@ fn report(ui: &slint::Weak<AppWindow>, message: impl Into<String>, busy: bool) {
     let message = message.into();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
-            ui.set_status(message.into());
+            ui.set_status(message.clone().into());
             ui.set_busy(busy);
+            if ui.get_activity_open() {
+                ui.set_activity_message(message.into());
+                if !busy {
+                    ui.set_activity_open(false);
+                }
+            }
+        }
+    });
+}
+fn show_activity(ui: &slint::Weak<AppWindow>, title: String, message: String, note: bool) {
+    let weak = ui.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_activity_title(title.into());
+            ui.set_activity_message(message.into());
+            ui.set_activity_error(false);
+            ui.set_activity_note(note);
+            ui.set_activity_open(true);
+        }
+    });
+}
+fn report_error(ui: &slint::Weak<AppWindow>, paths: &Paths, english: &AtomicBool, message: String) {
+    let weak = ui.clone();
+    let title = core::tr(paths, language(english), "actionFailed", &[]);
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_status(message.clone().into());
+            ui.set_busy(false);
+            ui.set_activity_title(title.into());
+            ui.set_activity_message(message.into());
+            ui.set_activity_error(true);
+            ui.set_activity_note(false);
+            ui.set_activity_open(true);
         }
     });
 }
@@ -178,6 +215,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_ely_account(account.into());
     }
     apply_texts(&ui, &paths);
+    ui.set_activity_title(core::tr(&paths, if saved.language == "en" { "en" } else { "ru" }, "checkingUpdates", &[]).into());
+    ui.set_activity_message(core::tr(&paths, if saved.language == "en" { "en" } else { "ru" }, "checking", &[]).into());
+    ui.set_activity_open(true);
+    let preview_update = cfg!(debug_assertions) && std::env::var_os("LAA_PREVIEW_UPDATE").is_some();
+    if preview_update {
+        let lang = if saved.language == "en" { "en" } else { "ru" };
+        ui.set_activity_title(core::tr(&paths, lang, "launcherUpdating", &[]).into());
+        ui.set_activity_message(core::tr(&paths, lang, "preparingLauncherUpdate", &[]).into());
+        ui.set_activity_note(true);
+    }
     ui.set_status(
         core::tr(
             &paths,
@@ -189,6 +236,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let catalog: Arc<Mutex<Option<Catalog>>> = Arc::new(Mutex::new(None));
     let english = Arc::new(AtomicBool::new(saved.language == "en"));
+    {
+        let weak = ui.as_weak();
+        ui.on_dismiss_activity(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_activity_open(false);
+                ui.set_activity_error(false);
+            }
+        });
+    }
     {
         let weak = ui.as_weak();
         ui.on_memory_dragged(move |ratio| {
@@ -205,11 +261,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let english = english.clone();
         let catalog_ref = catalog.clone();
         thread::spawn(move || {
+            if preview_update {
+                return;
+            }
             let lang = language(&english);
             report(&weak, core::tr(&paths, lang, "checking", &[]), true);
             let update_error = match self_update::prepare(&paths, &config) {
                 Ok(true) => {
-                    report(&weak, core::tr(&paths, lang, "launcherUpdating", &[]), true);
+                    show_activity(&weak, core::tr(&paths, lang, "launcherUpdating", &[]), core::tr(&paths, lang, "preparingLauncherUpdate", &[]), true);
+                    report(&weak, core::tr(&paths, lang, "preparingLauncherUpdate", &[]), true);
                     let closing = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = closing.upgrade() {
@@ -246,20 +306,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     *catalog_ref.lock().unwrap() = Some(loaded);
                     if online {
                         for pack in installed {
+                            show_activity(&weak, core::tr(&paths, language(&english), "updatingPack", &[ ("pack", &pack.name) ]), core::tr(&paths, language(&english), "preparing", &[("pack", &pack.name)]), false);
                             if let Err(error) = update::install(&pack, &paths, |event| {
                                 update_status(&weak, &paths, &english, event)
                             }) {
                                 let detail =
                                     core::error_message(&paths, language(&english), &error);
-                                report(
+                                report_error(
                                     &weak,
+                                    &paths,
+                                    &english,
                                     core::tr(
                                         &paths,
                                         language(&english),
                                         "updateError",
                                         &[("pack", &pack.name), ("error", &detail)],
                                     ),
-                                    false,
                                 );
                                 return;
                             }
@@ -269,15 +331,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         present_catalog(&weak, &paths, c);
                     }
                     if let Some(detail) = update_error {
-                        report(
+                        report_error(
                             &weak,
+                            &paths,
+                            &english,
                             core::tr(
                                 &paths,
                                 language(&english),
                                 "launcherUpdateCheckError",
                                 &[("error", &detail)],
                             ),
-                            false,
                         );
                     } else {
                         report(
@@ -289,15 +352,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Err(error) => {
                     let detail = core::error_message(&paths, language(&english), &error);
-                    report(
+                    report_error(
                         &weak,
+                        &paths,
+                        &english,
                         core::tr(
                             &paths,
                             language(&english),
                             "catalogError",
                             &[("error", &detail)],
                         ),
-                        false,
                     );
                 }
             }
@@ -370,7 +434,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             if settings.auth_mode == "offline" && !core::valid_nick(&settings.nick) {
                 ui.set_settings_open(true);
-                ui.set_status(core::tr(&paths, language(&english), "nicknameError", &[]).into());
+                ui.set_nickname_invalid(true);
                 return;
             }
             if settings.auth_mode == "ely" && core::ely_account(&paths, &config).is_err() {
@@ -393,6 +457,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let english = english.clone();
             let catalog_ref = catalog_ref.clone();
             thread::spawn(move || {
+                show_activity(
+                    &weak,
+                    core::tr(&paths, language(&english), "preparing", &[("pack", &pack.name)]),
+                    core::tr(&paths, language(&english), "checking", &[]),
+                    false,
+                );
                 report(
                     &weak,
                     core::tr(
@@ -406,6 +476,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let result = (|| -> anyhow::Result<()> {
                     core::save_settings(&paths, &settings)?;
                     if core::installed_version(&paths, &pack).as_deref() != Some(&pack.version) {
+                        show_activity(&weak, core::tr(&paths, language(&english), "updatingPack", &[("pack", &pack.name)]), core::tr(&paths, language(&english), "preparing", &[("pack", &pack.name)]), false);
                         update::install(&pack, &paths, |event| {
                             update_status(&weak, &paths, &english, event)
                         })?;
@@ -433,10 +504,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             present_catalog(&weak, &paths, c);
                         }
                     }
-                    Err(e) => report(
+                    Err(e) => report_error(
                         &weak,
+                        &paths,
+                        &english,
                         core::error_message(&paths, language(&english), &e),
-                        false,
                     ),
                 }
             });
