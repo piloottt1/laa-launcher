@@ -24,13 +24,19 @@ const KEEP: &[&str] = &[
 pub struct UpdateEvent {
     pub key: &'static str,
     pub args: Vec<(String, String)>,
+    pub progress: Option<(u64, u64)>,
 }
 impl UpdateEvent {
     fn new(key: &'static str, args: &[(&str, String)]) -> Self {
         Self {
             key,
             args: args.iter().map(|(k, v)| ((*k).into(), v.clone())).collect(),
+            progress: None,
         }
+    }
+    fn with_progress(mut self, done: u64, total: Option<u64>) -> Self {
+        self.progress = total.filter(|total| *total > 0).map(|total| (done, total));
+        self
     }
 }
 
@@ -63,6 +69,11 @@ fn download(pack: &Pack, path: &Path, status: &impl Fn(UpdateEvent)) -> Result<(
         if !response.get_url().starts_with("https://") {
             bail!("insecurePackRedirect");
         }
+        let expected = pack.size.or_else(|| {
+            response
+                .header("Content-Length")
+                .and_then(|value| value.parse::<u64>().ok())
+        });
         let mut reader = response.into_reader();
         let mut writer = File::create(&part)?;
         let mut buf = [0u8; 1024 * 1024];
@@ -74,17 +85,43 @@ fn download(pack: &Pack, path: &Path, status: &impl Fn(UpdateEvent)) -> Result<(
             }
             writer.write_all(&buf[..n])?;
             total += n as u64;
-            if total % (16 * 1024 * 1024) < n as u64 {
-                status(UpdateEvent::new(
-                    "downloaded",
-                    &[("mb", (total / 1_048_576).to_string())],
-                ));
+            if total % (4 * 1024 * 1024) < n as u64 {
+                let mut args = vec![("mb", (total / 1_048_576).to_string())];
+                if let Some(expected) = expected {
+                    args.push(("totalMb", expected.div_ceil(1_048_576).to_string()));
+                }
+                status(
+                    UpdateEvent::new(
+                        if expected.is_some() {
+                            "downloadedOf"
+                        } else {
+                            "downloaded"
+                        },
+                        &args,
+                    )
+                    .with_progress(total, expected),
+                );
             }
             if total > 12 * 1024 * 1024 * 1024 {
                 bail!("archiveTooLarge");
             }
         }
         writer.sync_all()?;
+        let mut args = vec![("mb", (total / 1_048_576).to_string())];
+        if let Some(expected) = expected {
+            args.push(("totalMb", expected.div_ceil(1_048_576).to_string()));
+        }
+        status(
+            UpdateEvent::new(
+                if expected.is_some() {
+                    "downloadedOf"
+                } else {
+                    "downloaded"
+                },
+                &args,
+            )
+            .with_progress(total, expected),
+        );
         if pack.size.is_some_and(|size| size != total) {
             bail!("archiveSizeMismatch");
         }
@@ -137,11 +174,14 @@ pub(crate) fn extract(archive: &Path, dest: &Path, status: &impl Fn(UpdateEvent)
                 )?;
             }
         }
-        if i % 500 == 0 {
-            status(UpdateEvent::new(
-                "extracted",
-                &[("done", i.to_string()), ("total", count.to_string())],
-            ));
+        if i % 100 == 0 || i + 1 == count {
+            status(
+                UpdateEvent::new(
+                    "extracted",
+                    &[("done", (i + 1).to_string()), ("total", count.to_string())],
+                )
+                .with_progress((i + 1) as u64, Some(count as u64)),
+            );
         }
     }
     Ok(())

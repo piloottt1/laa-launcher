@@ -19,8 +19,12 @@ fn round_window(ui: &AppWindow) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     let handle = ui.window().window_handle();
-    let Ok(handle) = handle.window_handle() else { return };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    let Ok(handle) = handle.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const u32, size: u32) -> i32;
@@ -28,8 +32,18 @@ fn round_window(ui: &AppWindow) {
     let preference = 2u32; // DWMWCP_ROUND
     let no_border = 0xffff_fffeu32; // DWMWA_COLOR_NONE
     unsafe {
-        DwmSetWindowAttribute(handle.hwnd.get(), 33, &preference, std::mem::size_of_val(&preference) as u32);
-        DwmSetWindowAttribute(handle.hwnd.get(), 34, &no_border, std::mem::size_of_val(&no_border) as u32);
+        DwmSetWindowAttribute(
+            handle.hwnd.get(),
+            33,
+            &preference,
+            std::mem::size_of_val(&preference) as u32,
+        );
+        DwmSetWindowAttribute(
+            handle.hwnd.get(),
+            34,
+            &no_border,
+            std::mem::size_of_val(&no_border) as u32,
+        );
     }
 }
 
@@ -97,6 +111,8 @@ fn update_status(
     english: &AtomicBool,
     event: update::UpdateEvent,
 ) {
+    let progress = event.progress;
+    let reset_progress = matches!(event.key, "extracting" | "copyingSettings" | "packReady");
     let pairs = event
         .args
         .iter()
@@ -107,6 +123,19 @@ fn update_status(
         core::tr(paths, language(english), event.key, &pairs),
         true,
     );
+    if progress.is_some() || reset_progress {
+        let weak = weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                if let Some((done, total)) = progress {
+                    ui.set_activity_progress((done as f64 / total as f64).clamp(0.0, 1.0) as f32);
+                    ui.set_activity_has_progress(true);
+                } else {
+                    ui.set_activity_has_progress(false);
+                }
+            }
+        });
+    }
 }
 fn memory_from_ratio(ratio: f32) -> i32 {
     2048 + (ratio.clamp(0.0, 1.0) * 14.0).round() as i32 * 1024
@@ -136,6 +165,8 @@ fn show_activity(ui: &slint::Weak<AppWindow>, title: String, message: String, no
             ui.set_activity_message(message.into());
             ui.set_activity_error(false);
             ui.set_activity_note(note);
+            ui.set_activity_has_progress(false);
+            ui.set_activity_progress(0.0);
             ui.set_activity_open(true);
         }
     });
@@ -151,6 +182,7 @@ fn report_error(ui: &slint::Weak<AppWindow>, paths: &Paths, english: &AtomicBool
             ui.set_activity_message(message.into());
             ui.set_activity_error(true);
             ui.set_activity_note(false);
+            ui.set_activity_has_progress(false);
             ui.set_activity_open(true);
         }
     });
@@ -228,15 +260,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_ely_account(account.into());
     }
     apply_texts(&ui, &paths);
-    ui.set_activity_title(core::tr(&paths, if saved.language == "en" { "en" } else { "ru" }, "checkingUpdates", &[]).into());
-    ui.set_activity_message(core::tr(&paths, if saved.language == "en" { "en" } else { "ru" }, "checking", &[]).into());
+    ui.set_activity_title(
+        core::tr(
+            &paths,
+            if saved.language == "en" { "en" } else { "ru" },
+            "checkingUpdates",
+            &[],
+        )
+        .into(),
+    );
+    ui.set_activity_message(
+        core::tr(
+            &paths,
+            if saved.language == "en" { "en" } else { "ru" },
+            "checking",
+            &[],
+        )
+        .into(),
+    );
     ui.set_activity_open(true);
     let preview_update = cfg!(debug_assertions) && std::env::var_os("LAA_PREVIEW_UPDATE").is_some();
+    let preview_progress =
+        cfg!(debug_assertions) && std::env::var_os("LAA_PREVIEW_PROGRESS").is_some();
     if preview_update {
         let lang = if saved.language == "en" { "en" } else { "ru" };
         ui.set_activity_title(core::tr(&paths, lang, "launcherUpdating", &[]).into());
         ui.set_activity_message(core::tr(&paths, lang, "preparingLauncherUpdate", &[]).into());
         ui.set_activity_note(true);
+    }
+    if preview_progress {
+        let lang = if saved.language == "en" { "en" } else { "ru" };
+        ui.set_activity_title(
+            core::tr(&paths, lang, "updatingPack", &[("pack", "GT New Horizons")]).into(),
+        );
+        ui.set_activity_message(
+            core::tr(
+                &paths,
+                lang,
+                "downloadedOf",
+                &[("mb", "64"), ("totalMb", "512")],
+            )
+            .into(),
+        );
+        ui.set_activity_progress(0.125);
+        ui.set_activity_has_progress(true);
     }
     ui.set_status(
         core::tr(
@@ -285,15 +352,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let english = english.clone();
         let catalog_ref = catalog.clone();
         thread::spawn(move || {
-            if preview_update {
+            if preview_update || preview_progress {
                 return;
             }
             let lang = language(&english);
             report(&weak, core::tr(&paths, lang, "checking", &[]), true);
             let update_error = match self_update::prepare(&paths, &config) {
                 Ok(true) => {
-                    show_activity(&weak, core::tr(&paths, lang, "launcherUpdating", &[]), core::tr(&paths, lang, "preparingLauncherUpdate", &[]), true);
-                    report(&weak, core::tr(&paths, lang, "preparingLauncherUpdate", &[]), true);
+                    show_activity(
+                        &weak,
+                        core::tr(&paths, lang, "launcherUpdating", &[]),
+                        core::tr(&paths, lang, "preparingLauncherUpdate", &[]),
+                        true,
+                    );
+                    report(
+                        &weak,
+                        core::tr(&paths, lang, "preparingLauncherUpdate", &[]),
+                        true,
+                    );
                     let closing = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = closing.upgrade() {
@@ -330,7 +406,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     *catalog_ref.lock().unwrap() = Some(loaded);
                     if online {
                         for pack in installed {
-                            show_activity(&weak, core::tr(&paths, language(&english), "updatingPack", &[ ("pack", &pack.name) ]), core::tr(&paths, language(&english), "preparing", &[("pack", &pack.name)]), false);
+                            show_activity(
+                                &weak,
+                                core::tr(
+                                    &paths,
+                                    language(&english),
+                                    "updatingPack",
+                                    &[("pack", &pack.name)],
+                                ),
+                                core::tr(
+                                    &paths,
+                                    language(&english),
+                                    "preparing",
+                                    &[("pack", &pack.name)],
+                                ),
+                                false,
+                            );
                             if let Err(error) = update::install(&pack, &paths, |event| {
                                 update_status(&weak, &paths, &english, event)
                             }) {
@@ -486,7 +577,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             thread::spawn(move || {
                 show_activity(
                     &weak,
-                    core::tr(&paths, language(&english), "preparing", &[("pack", &pack.name)]),
+                    core::tr(
+                        &paths,
+                        language(&english),
+                        "preparing",
+                        &[("pack", &pack.name)],
+                    ),
                     core::tr(&paths, language(&english), "checking", &[]),
                     false,
                 );
@@ -503,7 +599,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let result = (|| -> anyhow::Result<()> {
                     core::save_settings(&paths, &settings)?;
                     if core::installed_version(&paths, &pack).as_deref() != Some(&pack.version) {
-                        show_activity(&weak, core::tr(&paths, language(&english), "updatingPack", &[("pack", &pack.name)]), core::tr(&paths, language(&english), "preparing", &[("pack", &pack.name)]), false);
+                        show_activity(
+                            &weak,
+                            core::tr(
+                                &paths,
+                                language(&english),
+                                "updatingPack",
+                                &[("pack", &pack.name)],
+                            ),
+                            core::tr(
+                                &paths,
+                                language(&english),
+                                "preparing",
+                                &[("pack", &pack.name)],
+                            ),
+                            false,
+                        );
                         update::install(&pack, &paths, |event| {
                             update_status(&weak, &paths, &english, event)
                         })?;
@@ -633,11 +744,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     slint::Timer::single_shot(std::time::Duration::from_millis(16), move || {
         if let Some(ui) = weak.upgrade() {
             use slint::winit_030::WinitWindowAccessor;
-            if let Some(Some(monitor)) = ui.window().with_winit_window(|window| window.current_monitor()) {
+            if let Some(Some(monitor)) = ui
+                .window()
+                .with_winit_window(|window| window.current_monitor())
+            {
                 let size = monitor.size();
                 let width = ((size.width as f32 * 0.4).round() as u32).clamp(900, 1536);
                 let height = (width * 2 / 3).min((size.height as f32 * 0.85) as u32);
-                ui.window().set_size(slint::PhysicalSize::new(width, height));
+                ui.window()
+                    .set_size(slint::PhysicalSize::new(width, height));
                 let position = monitor.position();
                 ui.window().set_position(slint::PhysicalPosition::new(
                     position.x + (size.width as i32 - width as i32) / 2,
