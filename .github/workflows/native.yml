@@ -1,0 +1,30 @@
+name: Native launcher
+
+on:
+  push:
+    paths:
+      - 'native/**'
+      - '.github/workflows/native.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - '.github/workflows/native.yml'
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux window libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-xcb-dev xinput libxcursor-dev libxkbcommon-x11-dev libx11-dev
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Test
+        run: cargo +stable test --manifest-path native/Cargo.toml --locked
+      - name: Build
+        run: cargo +stable build --release --manifest-path native/Cargo.toml --locked

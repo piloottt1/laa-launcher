@@ -1,0 +1,523 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+mod core;
+mod self_update;
+mod update;
+
+use crate::core::{AppConfig, Catalog, Pack, Paths, Settings};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+slint::include_modules!();
+
+fn apply_texts(ui: &AppWindow, paths: &Paths) {
+    let lang = if ui.get_english() { "en" } else { "ru" };
+    let t = |key| core::tr(paths, lang, key, &[]).into();
+    ui.set_tr(Texts {
+        packs: t("packs"),
+        settings: t("settings"),
+        play: t("play"),
+        wait: t("wait"),
+        not_installed: t("notInstalled"),
+        nickname: t("nickname"),
+        nickname_placeholder: t("nicknamePlaceholder"),
+        nickname_hint: t("nicknameHint"),
+        memory: t("memory"),
+        account: t("account"),
+        offline: t("offline"),
+        ely_login: t("elyLogin"),
+        pinecone_settings: t("pineconeSettings"),
+        no_ely_account: t("noElyAccount"),
+        language: t("language"),
+        ready: t("ready"),
+        checking: t("checking"),
+        preparing: t("preparing"),
+        launching: t("launching"),
+        started: t("started"),
+        nickname_error: t("nicknameError"),
+        catalog_error: t("catalogError"),
+        update_error: t("updateError"),
+        ely_opened: t("elyOpened"),
+    });
+}
+fn language(english: &AtomicBool) -> &'static str {
+    if english.load(Ordering::Relaxed) {
+        "en"
+    } else {
+        "ru"
+    }
+}
+fn update_status(
+    weak: &slint::Weak<AppWindow>,
+    paths: &Paths,
+    english: &AtomicBool,
+    event: update::UpdateEvent,
+) {
+    let pairs = event
+        .args
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect::<Vec<_>>();
+    report(
+        weak,
+        core::tr(paths, language(english), event.key, &pairs),
+        true,
+    );
+}
+fn memory_from_ratio(ratio: f32) -> i32 {
+    2048 + (ratio.clamp(0.0, 1.0) * 14.0).round() as i32 * 1024
+}
+
+fn report(ui: &slint::Weak<AppWindow>, message: impl Into<String>, busy: bool) {
+    let weak = ui.clone();
+    let message = message.into();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_status(message.into());
+            ui.set_busy(busy);
+        }
+    });
+}
+fn splash(pack: &Pack, english: bool) -> String {
+    let list = if english && !pack.splashes_en.is_empty() {
+        &pack.splashes_en
+    } else {
+        &pack.splashes
+    };
+    let index = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as usize;
+    list.get(index % list.len().max(1))
+        .cloned()
+        .unwrap_or_else(|| pack.name.clone())
+}
+fn present_catalog(ui: &slint::Weak<AppWindow>, paths: &Paths, catalog: &Catalog) {
+    let weak = ui.clone();
+    let packs = catalog.packs.clone();
+    let versions = packs
+        .iter()
+        .map(|p| crate::core::installed_version(paths, p))
+        .collect::<Vec<_>>();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            let views = packs
+                .iter()
+                .zip(versions)
+                .map(|(p, version)| PackView {
+                    id: p.id.clone().into(),
+                    name: p.name.clone().into(),
+                    subtitle: p.subtitle.clone().into(),
+                    description: p.description.clone().into(),
+                    version: p.version.clone().into(),
+                    installed_version: version.clone().unwrap_or_default().into(),
+                    installed: version.is_some(),
+                })
+                .collect::<Vec<_>>();
+            ui.set_packs(ModelRc::new(VecModel::from(views)));
+            if let Some(pack) = packs.first() {
+                ui.set_splash(splash(pack, ui.get_english()).into());
+            }
+        }
+    });
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    std::env::set_var("SLINT_BACKEND", "winit-software");
+    let paths = Paths::discover()?;
+    let config = AppConfig::load(&paths)?;
+    if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
+        std::env::set_var(
+            "SLINT_SCALE_FACTOR",
+            config.ui_scale.unwrap_or(1.0).to_string(),
+        );
+    }
+    if std::env::args().any(|arg| arg == "--check-catalog") {
+        let (catalog, online) = core::load_catalog(&paths, &config)?;
+        println!("online={online} packs={}", catalog.packs.len());
+        for pack in catalog.packs {
+            println!("{} {} {}", pack.id, pack.version, pack.url);
+        }
+        return Ok(());
+    }
+    let saved = core::settings(&paths);
+    let ui = AppWindow::new()?;
+    ui.set_nickname(saved.nick.clone().into());
+    ui.set_memory_mb(saved.memory_mb as i32);
+    ui.set_ely_mode(saved.auth_mode == "ely");
+    ui.set_english(saved.language == "en");
+    ui.set_settings_open(saved.nick.is_empty());
+    if let Ok(account) = core::ely_account(&paths, &config) {
+        ui.set_ely_account(account.into());
+    }
+    apply_texts(&ui, &paths);
+    ui.set_status(
+        core::tr(
+            &paths,
+            if saved.language == "en" { "en" } else { "ru" },
+            "checking",
+            &[],
+        )
+        .into(),
+    );
+    let catalog: Arc<Mutex<Option<Catalog>>> = Arc::new(Mutex::new(None));
+    let english = Arc::new(AtomicBool::new(saved.language == "en"));
+    {
+        let weak = ui.as_weak();
+        ui.on_memory_dragged(move |ratio| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_memory_mb(memory_from_ratio(ratio));
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        let config = config.clone();
+        let english = english.clone();
+        let catalog_ref = catalog.clone();
+        thread::spawn(move || {
+            let lang = language(&english);
+            report(&weak, core::tr(&paths, lang, "checking", &[]), true);
+            let update_error = match self_update::prepare(&paths, &config) {
+                Ok(true) => {
+                    report(&weak, core::tr(&paths, lang, "launcherUpdating", &[]), true);
+                    let closing = weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = closing.upgrade() {
+                            let _ = ui.hide();
+                        }
+                    });
+                    return;
+                }
+                Ok(false) => None,
+                Err(error) => Some(core::error_message(&paths, lang, &error)),
+            };
+            for lang in ["ru", "en"] {
+                let _ = core::refresh_translations(&paths, &config, lang);
+            }
+            let weak_text = weak.clone();
+            let path_text = paths.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak_text.upgrade() {
+                    apply_texts(&ui, &path_text);
+                }
+            });
+            match core::load_catalog(&paths, &config) {
+                Ok((loaded, online)) => {
+                    present_catalog(&weak, &paths, &loaded);
+                    let installed = loaded
+                        .packs
+                        .iter()
+                        .filter(|p| {
+                            core::installed_version(&paths, p).is_some()
+                                && core::installed_version(&paths, p).as_deref() != Some(&p.version)
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    *catalog_ref.lock().unwrap() = Some(loaded);
+                    if online {
+                        for pack in installed {
+                            if let Err(error) = update::install(&pack, &paths, |event| {
+                                update_status(&weak, &paths, &english, event)
+                            }) {
+                                let detail =
+                                    core::error_message(&paths, language(&english), &error);
+                                report(
+                                    &weak,
+                                    core::tr(
+                                        &paths,
+                                        language(&english),
+                                        "updateError",
+                                        &[("pack", &pack.name), ("error", &detail)],
+                                    ),
+                                    false,
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    if let Some(c) = catalog_ref.lock().unwrap().as_ref() {
+                        present_catalog(&weak, &paths, c);
+                    }
+                    if let Some(detail) = update_error {
+                        report(
+                            &weak,
+                            core::tr(
+                                &paths,
+                                language(&english),
+                                "launcherUpdateCheckError",
+                                &[("error", &detail)],
+                            ),
+                            false,
+                        );
+                    } else {
+                        report(
+                            &weak,
+                            core::tr(&paths, language(&english), "ready", &[]),
+                            false,
+                        );
+                    }
+                }
+                Err(error) => {
+                    let detail = core::error_message(&paths, language(&english), &error);
+                    report(
+                        &weak,
+                        core::tr(
+                            &paths,
+                            language(&english),
+                            "catalogError",
+                            &[("error", &detail)],
+                        ),
+                        false,
+                    );
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        let catalog_ref = catalog.clone();
+        let english = english.clone();
+        ui.on_language_changed(move |enabled| {
+            english.store(enabled, Ordering::Relaxed);
+            if let Some(ui) = weak.upgrade() {
+                apply_texts(&ui, &paths);
+                if let Some(pack) = catalog_ref
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|c| c.packs.get(ui.get_selected_index() as usize))
+                {
+                    ui.set_splash(splash(pack, ui.get_english()).into());
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let catalog_ref = catalog.clone();
+        ui.on_selected(move |index| {
+            if let Some(c) = catalog_ref.lock().unwrap().as_ref() {
+                if let Some(pack) = c.packs.get(index as usize) {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_splash(splash(pack, ui.get_english()).into());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let paths = paths.clone();
+        ui.on_save_settings(move |nick: SharedString, memory, ely, english| {
+            let value = Settings {
+                nick: nick.to_string(),
+                memory_mb: ((memory / 1024).clamp(2, 16) * 1024) as u32,
+                auth_mode: if ely { "ely" } else { "offline" }.into(),
+                language: if english { "en" } else { "ru" }.into(),
+            };
+            let _ = core::save_settings(&paths, &value);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        let config = config.clone();
+        let english = english.clone();
+        let catalog_ref = catalog.clone();
+        ui.on_play(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if ui.get_busy() {
+                return;
+            }
+            let index = ui.get_selected_index() as usize;
+            let settings = Settings {
+                nick: ui.get_nickname().to_string(),
+                memory_mb: ((ui.get_memory_mb() / 1024).clamp(2, 16) * 1024) as u32,
+                auth_mode: if ui.get_ely_mode() { "ely" } else { "offline" }.into(),
+                language: if ui.get_english() { "en" } else { "ru" }.into(),
+            };
+            if settings.auth_mode == "offline" && !core::valid_nick(&settings.nick) {
+                ui.set_settings_open(true);
+                ui.set_status(core::tr(&paths, language(&english), "nicknameError", &[]).into());
+                return;
+            }
+            if settings.auth_mode == "ely" && core::ely_account(&paths, &config).is_err() {
+                ui.set_settings_open(true);
+                ui.set_status(core::tr(&paths, language(&english), "elyLoginRequired", &[]).into());
+                return;
+            }
+            let pack = catalog_ref
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|c| c.packs.get(index).cloned());
+            let Some(pack) = pack else {
+                ui.set_status(core::tr(&paths, language(&english), "packNotLoaded", &[]).into());
+                return;
+            };
+            let weak = weak.clone();
+            let paths = paths.clone();
+            let config = config.clone();
+            let english = english.clone();
+            let catalog_ref = catalog_ref.clone();
+            thread::spawn(move || {
+                report(
+                    &weak,
+                    core::tr(
+                        &paths,
+                        language(&english),
+                        "preparing",
+                        &[("pack", &pack.name)],
+                    ),
+                    true,
+                );
+                let result = (|| -> anyhow::Result<()> {
+                    core::save_settings(&paths, &settings)?;
+                    if core::installed_version(&paths, &pack).as_deref() != Some(&pack.version) {
+                        update::install(&pack, &paths, |event| {
+                            update_status(&weak, &paths, &english, event)
+                        })?;
+                    }
+                    report(
+                        &weak,
+                        core::tr(
+                            &paths,
+                            language(&english),
+                            "launching",
+                            &[("pack", &pack.name)],
+                        ),
+                        true,
+                    );
+                    core::launch(&paths, &pack, &settings, &config)
+                })();
+                match result {
+                    Ok(()) => {
+                        report(
+                            &weak,
+                            core::tr(&paths, language(&english), "started", &[]),
+                            false,
+                        );
+                        if let Some(c) = catalog_ref.lock().unwrap().as_ref() {
+                            present_catalog(&weak, &paths, c);
+                        }
+                    }
+                    Err(e) => report(
+                        &weak,
+                        core::error_message(&paths, language(&english), &e),
+                        false,
+                    ),
+                }
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        let config = config.clone();
+        let english = english.clone();
+        ui.on_login_ely(move || {
+            let weak = weak.clone();
+            let paths = paths.clone();
+            let config = config.clone();
+            let english = english.clone();
+            thread::spawn(move || {
+                let before = core::ely_account(&paths, &config).ok();
+                let result = core::open_ely(&paths, &config);
+                let opened = result.is_ok();
+                report(
+                    &weak,
+                    match result {
+                        Ok(()) => core::tr(&paths, language(&english), "elyOpened", &[]),
+                        Err(e) => core::error_message(&paths, language(&english), &e),
+                    },
+                    false,
+                );
+                if opened {
+                    for _ in 0..90 {
+                        thread::sleep(std::time::Duration::from_secs(2));
+                        if let Ok(account) = core::ely_account(&paths, &config) {
+                            if before.as_deref() == Some(&account) {
+                                continue;
+                            }
+                            let weak_ui = weak.clone();
+                            let name = account.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_ui.upgrade() {
+                                    ui.set_ely_account(name.into());
+                                }
+                            });
+                            report(
+                                &weak,
+                                core::tr(
+                                    &paths,
+                                    language(&english),
+                                    "elyConnected",
+                                    &[("name", &account)],
+                                ),
+                                false,
+                            );
+                            break;
+                        }
+                    }
+                }
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        let config = config.clone();
+        let english = english.clone();
+        ui.on_open_pinecone(move || {
+            let weak = weak.clone();
+            let paths = paths.clone();
+            let config = config.clone();
+            let english = english.clone();
+            thread::spawn(move || {
+                if let Err(e) = core::open_pinecone(&paths, &config) {
+                    report(
+                        &weak,
+                        core::error_message(&paths, language(&english), &e),
+                        false,
+                    );
+                }
+            });
+        });
+    }
+    ui.on_open_discord(move || {
+        #[cfg(target_os = "windows")]
+        let _ = std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", &config.discord_url])
+            .spawn();
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open")
+            .arg(&config.discord_url)
+            .spawn();
+        #[cfg(target_os = "linux")]
+        let _ = std::process::Command::new("xdg-open")
+            .arg(&config.discord_url)
+            .spawn();
+    });
+    ui.run()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::memory_from_ratio;
+    #[test]
+    fn slider_stays_inside_memory_limits() {
+        assert_eq!(memory_from_ratio(-2.0), 2048);
+        assert_eq!(memory_from_ratio(0.0), 2048);
+        assert_eq!(memory_from_ratio(1.0), 16384);
+        assert_eq!(memory_from_ratio(3.0), 16384);
+    }
+}
