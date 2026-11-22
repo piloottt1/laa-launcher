@@ -78,6 +78,19 @@ fn language(english: &AtomicBool) -> &'static str {
         "ru"
     }
 }
+fn auth_status(ui: &AppWindow, paths: &Paths) -> String {
+    let lang = if ui.get_english() { "en" } else { "ru" };
+    if ui.get_ely_mode() {
+        let account = ui.get_ely_account().to_string();
+        if account.is_empty() {
+            core::tr(paths, lang, "noElyAccount", &[])
+        } else {
+            core::tr(paths, lang, "elyConnected", &[("name", &account)])
+        }
+    } else {
+        core::tr(paths, lang, "ready", &[])
+    }
+}
 fn update_status(
     weak: &slint::Weak<AppWindow>,
     paths: &Paths,
@@ -253,6 +266,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        ui.on_auth_mode_changed(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                if !ui.get_busy() {
+                    ui.set_status(auth_status(&ui, &paths).into());
+                }
+            }
+        });
+    }
 
     {
         let weak = ui.as_weak();
@@ -376,6 +400,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             english.store(enabled, Ordering::Relaxed);
             if let Some(ui) = weak.upgrade() {
                 apply_texts(&ui, &paths);
+                if !ui.get_busy() {
+                    ui.set_status(auth_status(&ui, &paths).into());
+                }
                 if let Some(pack) = catalog_ref
                     .lock()
                     .unwrap()
@@ -545,21 +572,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             let weak_ui = weak.clone();
                             let name = account.clone();
+                            let connected = core::tr(
+                                &paths,
+                                language(&english),
+                                "elyConnected",
+                                &[("name", &account)],
+                            );
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(ui) = weak_ui.upgrade() {
                                     ui.set_ely_account(name.into());
+                                    if ui.get_ely_mode() {
+                                        ui.set_status(connected.into());
+                                    }
                                 }
                             });
-                            report(
-                                &weak,
-                                core::tr(
-                                    &paths,
-                                    language(&english),
-                                    "elyConnected",
-                                    &[("name", &account)],
-                                ),
-                                false,
-                            );
                             break;
                         }
                     }
