@@ -74,6 +74,7 @@ async function prepareInstance(pack, java, maxMemory) {
   text = setConfigValue(text, 'OverrideMemory', 'true');
   text = setConfigValue(text, 'MinMemAlloc', '1024');
   text = setConfigValue(text, 'MaxMemAlloc', String(maxMemory));
+  text = setConfigValue(text, 'LowMemWarning', 'false');
   await fs.promises.writeFile(config, text, 'utf8');
 }
 
