@@ -4,7 +4,7 @@
 
 ## Разработка
 
-Для сборки нужны Windows и Node.js 24. Скопируйте portable-сборку [LAA Pinecone Backend](https://github.com/piloottt1/laa-pinecone) в `vendor/pinecone`, Temurin JRE 8 в `vendor/java8`, Temurin JRE 25.0.5.1+2 или новее в `vendor/java25`. Эта версия Java 25 содержит исправление [CVE-2026-114938](https://adoptium.net/news/2026/11/temurin-november-2026-cspu-java4shell/). Затем:
+Для сборки нужны Windows и Node.js 24. Скопируйте portable-сборку [LAA Pinecone Backend](https://github.com/piloottt1/laa-pinecone) в `vendor/pinecone`, Temurin JRE 8 в `vendor/java8`, Temurin JRE 25 в `vendor/java25`. Затем:
 
 ```powershell
 npm ci
