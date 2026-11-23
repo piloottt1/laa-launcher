@@ -129,7 +129,11 @@ pub fn prepare(paths: &Paths, config: &AppConfig) -> Result<bool> {
     } else {
         "laa-updater"
     };
-    if !stage.join(exe).is_file() || !stage.join(helper).is_file() || stage.join("data").exists() {
+    if !stage.join(exe).is_file()
+        || !stage.join(helper).is_file()
+        || stage.join("data").exists()
+        || stage.join("java").exists()
+    {
         bail!("invalidUpdatePackage");
     }
     Command::new(stage.join(helper))

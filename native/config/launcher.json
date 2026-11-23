@@ -3,6 +3,7 @@
   "updatesManifest": "launcher-native.json",
   "elyClientId": "laa-launcher3",
   "discordUrl": "https://discord.gg/wweVSEV5ng",
+  "javaApiUrl": "https://api.adoptium.net/v3/assets/latest/{major}/hotspot?architecture={arch}&image_type=jdk&os={os}&vendor=eclipse",
   "translations": {
     "ru": "i18n/ru.json",
     "en": "i18n/en.json"

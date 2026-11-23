@@ -15,21 +15,20 @@ pub struct AppConfig {
     pub updates_manifest: String,
     pub ely_client_id: String,
     pub discord_url: String,
+    pub java_api_url: String,
     pub translations: std::collections::HashMap<String, String>,
     pub ui_scale: Option<f32>,
 }
 impl AppConfig {
     pub fn load(paths: &Paths) -> Result<Self> {
-        let file = if paths.root.join("config/launcher.json").exists() {
-            paths.root.join("config/launcher.json")
-        } else {
-            paths.root.join("native/config/launcher.json")
-        };
+        let file = paths.config_dir().join("launcher.json");
         let value: Self =
             serde_json::from_slice(&fs::read(file).context("missingLauncherConfig")?)?;
         if !value.catalog_url.starts_with("https://")
             || value.ely_client_id.is_empty()
             || !value.discord_url.starts_with("https://")
+            || !value.java_api_url.starts_with("https://")
+            || !value.java_api_url.contains("{major}")
             || !value.ui_scale.unwrap_or(1.0).is_finite()
             || !(0.8..=2.5).contains(&value.ui_scale.unwrap_or(1.0))
         {
@@ -48,18 +47,11 @@ impl AppConfig {
     }
 }
 pub fn local_translations(paths: &Paths, lang: &str) -> Value {
-    let local = paths.root.join(format!("native/config/i18n/{lang}.json"));
-    let bundled = paths.root.join(format!("config/i18n/{lang}.json"));
-    let cached = paths.data.join(format!("i18n/{lang}.json"));
-    let mut merged = serde_json::Map::new();
-    for path in [local, bundled, cached] {
-        if let Ok(bytes) = fs::read(path) {
-            if let Ok(Value::Object(entries)) = serde_json::from_slice::<Value>(&bytes) {
-                merged.extend(entries);
-            }
-        }
-    }
-    Value::Object(merged)
+    let path = paths.config_dir().join(format!("i18n/{lang}.json"));
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()))
 }
 pub fn refresh_translations(paths: &Paths, config: &AppConfig, lang: &str) -> Result<Value> {
     let relative = config.translations.get(lang).context("languageMissing")?;
@@ -79,7 +71,7 @@ pub fn refresh_translations(paths: &Paths, config: &AppConfig, lang: &str) -> Re
     if !value.is_object() {
         bail!("invalidTranslation");
     }
-    let file = paths.data.join(format!("i18n/{lang}.json"));
+    let file = paths.config_dir().join(format!("i18n/{lang}.json"));
     fs::create_dir_all(file.parent().unwrap())?;
     fs::write(file, bytes)?;
     Ok(value)
@@ -173,9 +165,16 @@ impl Default for Settings {
 pub struct Paths {
     pub root: PathBuf,
     pub data: PathBuf,
-    pub vendor: PathBuf,
 }
 impl Paths {
+    pub fn config_dir(&self) -> PathBuf {
+        let bundled = self.root.join("config");
+        if bundled.is_dir() {
+            bundled
+        } else {
+            self.root.join("native/config")
+        }
+    }
     pub fn discover() -> Result<Self> {
         let exe = std::env::current_exe()?;
         let mut root = exe.parent().context("missingLauncherPath")?.to_path_buf();
@@ -191,15 +190,9 @@ impl Paths {
                 }
             }
         }
-        let vendor = if root.join("vendor").exists() {
-            root.join("vendor")
-        } else {
-            root.clone()
-        };
         Ok(Self {
             data: root.join("data"),
             root,
-            vendor,
         })
     }
     pub fn instance(&self, pack: &Pack) -> PathBuf {
@@ -372,8 +365,11 @@ pub fn find_file(root: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
     if depth == 0 {
         return None;
     }
-    for entry in fs::read_dir(root).ok()?.flatten() {
-        let path = entry.path();
+    let paths = fs::read_dir(root)
+        .ok()?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect::<Vec<_>>();
+    for path in paths {
         if path.is_file()
             && path.file_name().is_some_and(|v| {
                 names
@@ -397,15 +393,15 @@ pub fn pinecone(paths: &Paths) -> Result<PathBuf> {
     let names = &["pineconemc.exe", "elyprismlauncher.exe"][..];
     #[cfg(not(target_os = "windows"))]
     let names = &["pineconemc", "elyprismlauncher"][..];
-    find_file(&paths.vendor.join("pinecone"), names, 5).context("missingPinecone")
+    find_file(&paths.root.join("pinecone"), names, 5).context("missingPinecone")
 }
-pub fn java(paths: &Paths, major: u8) -> Result<PathBuf> {
-    #[cfg(target_os = "windows")]
-    let names = &["javaw.exe"][..];
-    #[cfg(not(target_os = "windows"))]
-    let names = &["java"][..];
-    find_file(&paths.vendor.join(format!("java{major}")), names, 8)
-        .with_context(|| format!("missingJava|major={major}"))
+pub fn java(
+    paths: &Paths,
+    config: &AppConfig,
+    major: u8,
+    status: impl Fn(&str, u8, Option<(u64, u64)>),
+) -> Result<PathBuf> {
+    crate::java_runtime::ensure(paths, config, major, status)
 }
 
 fn set_config(text: &str, key: &str, val: &str) -> String {
@@ -528,8 +524,14 @@ pub fn spawn_pinecone(paths: &Paths, args: &[String]) -> Result<()> {
         .spawn()?;
     Ok(())
 }
-pub fn launch(paths: &Paths, pack: &Pack, settings: &Settings, config: &AppConfig) -> Result<()> {
-    let java = java(paths, pack.java.unwrap_or(25))?;
+pub fn launch(
+    paths: &Paths,
+    pack: &Pack,
+    settings: &Settings,
+    config: &AppConfig,
+    status: impl Fn(&str, u8, Option<(u64, u64)>),
+) -> Result<()> {
+    let java = java(paths, config, pack.java.unwrap_or(25), status)?;
     prepare_instance(paths, pack, &java, settings.memory_mb)?;
     prepare_pinecone(paths, &java, config)?;
     let profile = if settings.auth_mode == "ely" {
@@ -552,8 +554,12 @@ pub fn launch(paths: &Paths, pack: &Pack, settings: &Settings, config: &AppConfi
     }
     spawn_pinecone(paths, &args)
 }
-pub fn open_ely(paths: &Paths, config: &AppConfig) -> Result<()> {
-    let java = java(paths, 25)?;
+pub fn open_ely(
+    paths: &Paths,
+    config: &AppConfig,
+    status: impl Fn(&str, u8, Option<(u64, u64)>),
+) -> Result<()> {
+    let java = java(paths, config, 25, status)?;
     prepare_pinecone(paths, &java, config)?;
     spawn_pinecone(
         paths,
@@ -564,8 +570,12 @@ pub fn open_ely(paths: &Paths, config: &AppConfig) -> Result<()> {
         ],
     )
 }
-pub fn open_pinecone(paths: &Paths, config: &AppConfig) -> Result<()> {
-    let java = java(paths, 25)?;
+pub fn open_pinecone(
+    paths: &Paths,
+    config: &AppConfig,
+    status: impl Fn(&str, u8, Option<(u64, u64)>),
+) -> Result<()> {
+    let java = java(paths, config, 25, status)?;
     prepare_pinecone(paths, &java, config)?;
     spawn_pinecone(
         paths,
@@ -589,7 +599,7 @@ pub fn atomic_json(path: &Path, value: &Value) -> Result<()> {
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
-    let mut buf = [0u8; 1024 * 1024];
+    let mut buf = vec![0u8; 1024 * 1024];
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 {

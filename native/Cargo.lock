@@ -2269,10 +2269,11 @@ dependencies = [
 
 [[package]]
 name = "laa-launcher-native"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "crc32fast",
+ "flate2",
  "md5",
  "raw-window-handle",
  "semver",
@@ -2282,6 +2283,7 @@ dependencies = [
  "slint",
  "slint-build",
  "sysinfo",
+ "tar",
  "tempfile",
  "ureq",
  "uuid",

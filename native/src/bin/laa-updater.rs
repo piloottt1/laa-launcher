@@ -72,9 +72,9 @@ fn apply_tree(
         if relative
             .components()
             .next()
-            .is_some_and(|c| c.as_os_str() == "data")
+            .is_some_and(|c| c.as_os_str() == "data" || c.as_os_str() == "java")
         {
-            return Err(std::io::Error::other("dataInUpdate"));
+            return Err(std::io::Error::other("runtimeOrDataInUpdate"));
         }
         if source.is_dir() {
             apply_tree(stage, &source, root, backups, done)?;

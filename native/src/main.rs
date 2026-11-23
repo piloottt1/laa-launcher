@@ -3,7 +3,9 @@
     windows_subsystem = "windows"
 )]
 mod core;
+mod java_runtime;
 mod self_update;
+mod transfer;
 mod update;
 
 use crate::core::{AppConfig, Catalog, Pack, Paths, Settings};
@@ -136,6 +138,53 @@ fn update_status(
             }
         });
     }
+}
+fn java_status(
+    weak: &slint::Weak<AppWindow>,
+    paths: &Paths,
+    english: &AtomicBool,
+    key: &str,
+    major: u8,
+    progress: Option<(u64, u64)>,
+) {
+    let lang = language(english);
+    let title = core::tr(
+        paths,
+        lang,
+        "preparingJava",
+        &[("major", &major.to_string())],
+    );
+    let mb = progress
+        .map(|(done, _)| (done / 1_048_576).to_string())
+        .unwrap_or_default();
+    let total_mb = progress
+        .map(|(_, total)| total.div_ceil(1_048_576).to_string())
+        .unwrap_or_default();
+    let message = core::tr(
+        paths,
+        lang,
+        key,
+        &[
+            ("major", &major.to_string()),
+            ("mb", &mb),
+            ("totalMb", &total_mb),
+        ],
+    );
+    let weak = weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_activity_title(title.into());
+            ui.set_activity_message(message.clone().into());
+            ui.set_status(message.into());
+            ui.set_activity_error(false);
+            ui.set_activity_has_progress(progress.is_some());
+            if let Some((done, total)) = progress {
+                ui.set_activity_progress((done as f64 / total as f64).clamp(0.0, 1.0) as f32);
+            }
+            ui.set_activity_open(true);
+            ui.set_busy(true);
+        }
+    });
 }
 fn memory_from_ratio(ratio: f32) -> i32 {
     2048 + (ratio.clamp(0.0, 1.0) * 14.0).round() as i32 * 1024
@@ -629,7 +678,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ),
                         true,
                     );
-                    core::launch(&paths, &pack, &settings, &config)
+                    core::launch(&paths, &pack, &settings, &config, |key, major, progress| {
+                        java_status(&weak, &paths, &english, key, major, progress);
+                    })
                 })();
                 match result {
                     Ok(()) => {
@@ -664,7 +715,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let english = english.clone();
             thread::spawn(move || {
                 let before = core::ely_account(&paths, &config).ok();
-                let result = core::open_ely(&paths, &config);
+                let result = core::open_ely(&paths, &config, |key, major, progress| {
+                    java_status(&weak, &paths, &english, key, major, progress);
+                });
                 let opened = result.is_ok();
                 report(
                     &weak,
@@ -715,12 +768,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let config = config.clone();
             let english = english.clone();
             thread::spawn(move || {
-                if let Err(e) = core::open_pinecone(&paths, &config) {
-                    report(
+                match core::open_pinecone(&paths, &config, |key, major, progress| {
+                    java_status(&weak, &paths, &english, key, major, progress);
+                }) {
+                    Ok(()) => report(
                         &weak,
-                        core::error_message(&paths, language(&english), &e),
+                        core::tr(&paths, language(&english), "ready", &[]),
                         false,
-                    );
+                    ),
+                    Err(e) => report_error(
+                        &weak,
+                        &paths,
+                        &english,
+                        core::error_message(&paths, language(&english), &e),
+                    ),
                 }
             });
         });

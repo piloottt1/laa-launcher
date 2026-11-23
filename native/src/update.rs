@@ -4,7 +4,7 @@ use crc32fast::Hasher;
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zip::ZipArchive;
@@ -54,87 +54,30 @@ fn safe_relative(raw: &str) -> Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 fn download(pack: &Pack, path: &Path, status: &impl Fn(UpdateEvent)) -> Result<()> {
-    if path.exists() && core::sha256_file(path)?.eq_ignore_ascii_case(&pack.sha256) {
-        return Ok(());
-    }
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    fs::create_dir_all(path.parent().unwrap())?;
-    let part = path.with_extension("zip.part");
-    let result = (|| -> Result<()> {
-        let response = ureq::get(&pack.url)
-            .timeout(std::time::Duration::from_secs(60))
-            .call()?;
-        if !response.get_url().starts_with("https://") {
-            bail!("insecurePackRedirect");
-        }
-        let expected = pack.size.or_else(|| {
-            response
-                .header("Content-Length")
-                .and_then(|value| value.parse::<u64>().ok())
-        });
-        let mut reader = response.into_reader();
-        let mut writer = File::create(&part)?;
-        let mut buf = [0u8; 1024 * 1024];
-        let mut total = 0u64;
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
+    crate::transfer::fetch_verified(
+        &pack.url,
+        path,
+        pack.size,
+        &pack.sha256,
+        12 * 1024 * 1024 * 1024,
+        |done, expected| {
+            let mut args = vec![("mb", (done / 1_048_576).to_string())];
+            if let Some(total) = expected {
+                args.push(("totalMb", total.div_ceil(1_048_576).to_string()));
             }
-            writer.write_all(&buf[..n])?;
-            total += n as u64;
-            if total % (4 * 1024 * 1024) < n as u64 {
-                let mut args = vec![("mb", (total / 1_048_576).to_string())];
-                if let Some(expected) = expected {
-                    args.push(("totalMb", expected.div_ceil(1_048_576).to_string()));
-                }
-                status(
-                    UpdateEvent::new(
-                        if expected.is_some() {
-                            "downloadedOf"
-                        } else {
-                            "downloaded"
-                        },
-                        &args,
-                    )
-                    .with_progress(total, expected),
-                );
-            }
-            if total > 12 * 1024 * 1024 * 1024 {
-                bail!("archiveTooLarge");
-            }
-        }
-        writer.sync_all()?;
-        let mut args = vec![("mb", (total / 1_048_576).to_string())];
-        if let Some(expected) = expected {
-            args.push(("totalMb", expected.div_ceil(1_048_576).to_string()));
-        }
-        status(
-            UpdateEvent::new(
-                if expected.is_some() {
-                    "downloadedOf"
-                } else {
-                    "downloaded"
-                },
-                &args,
-            )
-            .with_progress(total, expected),
-        );
-        if pack.size.is_some_and(|size| size != total) {
-            bail!("archiveSizeMismatch");
-        }
-        if !core::sha256_file(&part)?.eq_ignore_ascii_case(&pack.sha256) {
-            bail!("archiveHashMismatch");
-        }
-        fs::rename(&part, path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(part);
-    }
-    result
+            status(
+                UpdateEvent::new(
+                    if expected.is_some() {
+                        "downloadedOf"
+                    } else {
+                        "downloaded"
+                    },
+                    &args,
+                )
+                .with_progress(done, expected),
+            );
+        },
+    )
 }
 pub(crate) fn extract(archive: &Path, dest: &Path, status: &impl Fn(UpdateEvent)) -> Result<()> {
     let mut zip = ZipArchive::new(File::open(archive)?)?;
@@ -386,6 +329,7 @@ pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     #[test]
     fn keeps_player_config_and_added_mods_without_replacing_pack_mods() -> Result<()> {
         let temp = tempfile::tempdir()?;
