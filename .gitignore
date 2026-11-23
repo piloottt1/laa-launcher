@@ -5,6 +5,8 @@ release-v*/
 vendor/
 .build-tools/
 data/
+java/
+pinecone/
 *.log
 *.zip
 *.7z

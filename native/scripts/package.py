@@ -21,8 +21,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     vendor = args.vendor_root.resolve(strict=True)
-    if not all((vendor / name).is_dir() for name in ("pinecone", "java8", "java25")):
-        parser.error("vendor-root must contain pinecone, java8 and java25 directories")
+    if not (vendor / "pinecone").is_dir():
+        parser.error("vendor-root must contain a pinecone directory")
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / ("cargo.exe" if PLATFORM == "windows" else "cargo"))
     subprocess.run([cargo, "build", "--release", "--locked", "--manifest-path", str(NATIVE / "Cargo.toml")], check=True)
     target = Path(os.environ.get("CARGO_TARGET_DIR", NATIVE / "target")).resolve()
@@ -40,9 +40,7 @@ def main():
         (NATIVE / "config", "config"),
         (NATIVE / "LICENSE", ""),
         (NATIVE / "third-party" / "fonts", "licenses/fonts"),
-        (vendor / "pinecone", "vendor/pinecone"),
-        (vendor / "java8", "vendor/java8"),
-        (vendor / "java25", "vendor/java25"),
+        (vendor / "pinecone", "pinecone"),
     ]
     for source, prefix in sources:
         if source.is_file():
