@@ -1,9 +1,13 @@
 [package]
 name = "laa-launcher-native"
-version = "0.2.0"
+version = "0.2.2"
 edition = "2021"
 license = "GPL-3.0-only"
 build = "build.rs"
+
+[[bin]]
+name = "laa-launcher"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"

@@ -132,7 +132,7 @@ pub fn ensure(
     if !matches!(major, 8 | 25) {
         bail!("invalidJavaVersion");
     }
-    let runtimes = paths.root.join("java");
+    let runtimes = paths.root.join("bin/java");
     let manifest = runtimes.join(format!("java{major}.json"));
     fs::create_dir_all(&runtimes)?;
     let current: Value = fs::read(&manifest)

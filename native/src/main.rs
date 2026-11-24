@@ -10,6 +10,7 @@ mod update;
 
 use crate::core::{AppConfig, Catalog, Pack, Paths, Settings};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -85,6 +86,10 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         ely_opened: t("elyOpened"),
         close: t("close"),
         data_preserved: t("dataPreserved"),
+        login_title: t("loginTitle"),
+        login_instruction: t("loginInstruction"),
+        login_open_browser: t("loginOpenBrowser"),
+        login_cancel: t("loginCancel"),
     });
 }
 fn language(english: &AtomicBool) -> &'static str {
@@ -708,50 +713,144 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let paths = paths.clone();
         let config = config.clone();
         let english = english.clone();
+        let child_ref: Arc<Mutex<Option<std::process::Child>>> = Arc::new(Mutex::new(None));
+        let login_url = Arc::new(Mutex::new(String::new()));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let login_active = Arc::new(AtomicBool::new(false));
+        {
+            let child_ref = child_ref.clone();
+            let cancelled = cancelled.clone();
+            let weak = weak.clone();
+            ui.on_cancel_login(move || {
+                cancelled.store(true, Ordering::SeqCst);
+                if let Some(child) = child_ref.lock().unwrap().as_mut() {
+                    let _ = child.kill();
+                }
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_login_open(false);
+                }
+            });
+        }
+        {
+            let login_url = login_url.clone();
+            ui.on_open_login_url(move || {
+                let url = login_url.lock().unwrap().clone();
+                if url.starts_with("https://") {
+                    #[cfg(target_os = "windows")]
+                    let _ = std::process::Command::new("rundll32.exe")
+                        .args(["url.dll,FileProtocolHandler", &url])
+                        .spawn();
+                    #[cfg(target_os = "macos")]
+                    let _ = std::process::Command::new("open").arg(&url).spawn();
+                    #[cfg(target_os = "linux")]
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                }
+            });
+        }
         ui.on_login_ely(move || {
+            if login_active.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            cancelled.store(false, Ordering::SeqCst);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_login_code("".into());
+                ui.set_login_url("".into());
+                ui.set_login_status(
+                    core::tr(&paths, language(&english), "loginStarting", &[]).into(),
+                );
+                ui.set_login_open(true);
+            }
             let weak = weak.clone();
             let paths = paths.clone();
             let config = config.clone();
             let english = english.clone();
+            let child_ref = child_ref.clone();
+            let login_url = login_url.clone();
+            let cancelled = cancelled.clone();
+            let login_active = login_active.clone();
             thread::spawn(move || {
-                let before = core::ely_account(&paths, &config).ok();
-                let result = core::open_ely(&paths, &config, |key, major, progress| {
-                    java_status(&weak, &paths, &english, key, major, progress);
-                });
-                let opened = result.is_ok();
-                report(
-                    &weak,
-                    match result {
-                        Ok(()) => core::tr(&paths, language(&english), "elyOpened", &[]),
-                        Err(e) => core::error_message(&paths, language(&english), &e),
-                    },
-                    false,
-                );
-                if opened {
-                    for _ in 0..90 {
-                        thread::sleep(std::time::Duration::from_secs(2));
-                        if let Ok(account) = core::ely_account(&paths, &config) {
-                            if before.as_deref() == Some(&account) {
-                                continue;
-                            }
-                            let weak_ui = weak.clone();
-                            let name = account.clone();
-                            let connected = core::tr(
-                                &paths,
-                                language(&english),
-                                "elyConnected",
-                                &[("name", &account)],
-                            );
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(ui) = weak_ui.upgrade() {
-                                    ui.set_ely_account(name.into());
-                                    if ui.get_ely_mode() {
-                                        ui.set_status(connected.into());
+                let result = (|| -> anyhow::Result<String> {
+                    let mut child = core::start_ely_login(&paths, &config)?;
+                    if cancelled.load(Ordering::SeqCst) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        anyhow::bail!("loginCancelled");
+                    }
+                    let stdout = child
+                        .stdout
+                        .take()
+                        .ok_or_else(|| anyhow::anyhow!("loginStartFailed"))?;
+                    *child_ref.lock().unwrap() = Some(child);
+                    let mut result = None;
+                    for line in BufReader::new(stdout).lines() {
+                        let line = line?;
+                        let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else {
+                            continue;
+                        };
+                        match event["kind"].as_str() {
+                            Some("code") => {
+                                let url = event["url"].as_str().unwrap_or("").to_owned();
+                                let code = event["code"].as_str().unwrap_or("").to_owned();
+                                *login_url.lock().unwrap() = url.clone();
+                                let weak = weak.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = weak.upgrade() {
+                                        ui.set_login_url(url.into());
+                                        ui.set_login_code(code.into());
                                     }
+                                });
+                            }
+                            Some("success") => {
+                                result = event["name"].as_str().map(str::to_owned);
+                            }
+                            Some("error") => {
+                                let message = event["message"].as_str().unwrap_or("loginFailed");
+                                if message == "pineconeRunning" {
+                                    anyhow::bail!("pineconeRunning");
                                 }
-                            });
-                            break;
+                                anyhow::bail!("loginFailed|detail={message}");
+                            }
+                            _ => {}
                         }
+                    }
+                    let mut child = child_ref.lock().unwrap().take().unwrap();
+                    let _ = child.wait();
+                    result.ok_or_else(|| anyhow::anyhow!("loginFailed|detail=No account returned"))
+                })();
+                // An error path may exit before waiting above; reap the process here.
+                if let Some(mut child) = child_ref.lock().unwrap().take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                login_active.store(false, Ordering::SeqCst);
+                if cancelled.load(Ordering::SeqCst) {
+                    return;
+                }
+                match result {
+                    Ok(name) => {
+                        let connected = core::tr(
+                            &paths,
+                            language(&english),
+                            "elyConnected",
+                            &[("name", &name)],
+                        );
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                ui.set_login_open(false);
+                                ui.set_ely_account(name.into());
+                                ui.set_status(connected.into());
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        let detail = core::error_message(&paths, language(&english), &error);
+                        let weak_ui = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_ui.upgrade() {
+                                ui.set_login_open(false);
+                            }
+                        });
+                        report_error(&weak, &paths, &english, detail);
                     }
                 }
             });

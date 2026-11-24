@@ -277,6 +277,32 @@ pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Resu
         .join("backups")
         .join(format!("{}-{now}", pack.id));
     let target = paths.instance(pack);
+    fs::create_dir_all(target.parent().unwrap())?;
+    if !target.exists() {
+        // On Windows a freshly extracted directory can still be held open by
+        // an antivirus scanner. Extracting into its final location avoids a
+        // rename that would fail with AccessDenied after a complete download.
+        status(UpdateEvent::new("extracting", &[]));
+        let result = (|| -> Result<()> {
+            extract(&archive, &target, &status)?;
+            if !target.join("mmc-pack.json").exists() || !target.join("instance.cfg").exists() {
+                bail!("invalidPackArchive");
+            }
+            let mut state = core::pack_state(paths);
+            state[&pack.id] = json!({"version": pack.version, "instanceId": pack.instance_id, "updatedAt": now.to_string()});
+            core::save_pack_state(paths, &state)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&target);
+        }
+        result?;
+        status(UpdateEvent::new(
+            "packReady",
+            &[("pack", pack.name.clone())],
+        ));
+        return Ok(());
+    }
     fs::create_dir_all(stage.parent().unwrap())?;
     status(UpdateEvent::new("extracting", &[]));
     if let Err(error) = extract(&archive, &stage, &status) {
@@ -287,7 +313,6 @@ pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Resu
         let _ = fs::remove_dir_all(stage);
         bail!("invalidPackArchive");
     }
-    fs::create_dir_all(target.parent().unwrap())?;
     let moved_old = target.exists();
     if moved_old {
         fs::create_dir_all(backup.parent().unwrap())?;
