@@ -69,9 +69,15 @@ fn apply_tree(
         }
         let source = entry.path();
         let relative = source.strip_prefix(stage).map_err(std::io::Error::other)?;
+        if relative == Path::new("bin/java") && source.is_dir() {
+            if fs::read_dir(&source)?.next().is_some() {
+                return Err(std::io::Error::other("runtimeInUpdate"));
+            }
+            continue;
+        }
         if relative.starts_with("data")
             || relative.starts_with("java")
-            || relative.starts_with(Path::new("bin").join("java"))
+            || relative.starts_with("bin/java")
         {
             return Err(std::io::Error::other("runtimeOrDataInUpdate"));
         }

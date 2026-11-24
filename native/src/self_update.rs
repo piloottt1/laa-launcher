@@ -129,11 +129,14 @@ pub fn prepare(paths: &Paths, config: &AppConfig) -> Result<bool> {
     } else {
         "laa-updater"
     };
+    let java_dir = stage.join("bin/java");
+    let unexpected_java =
+        java_dir.exists() && (!java_dir.is_dir() || fs::read_dir(&java_dir)?.next().is_some());
     if !stage.join(exe).is_file()
         || !stage.join("bin").join(helper).is_file()
         || stage.join("data").exists()
         || stage.join("java").exists()
-        || stage.join("bin").join("java").exists()
+        || unexpected_java
     {
         bail!("invalidUpdatePackage");
     }

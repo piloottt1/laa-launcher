@@ -52,6 +52,7 @@ def main():
                 if file.is_file():
                     files.append((file, f"{prefix}/{file.relative_to(source).as_posix()}"))
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zipped:
+        zipped.writestr("bin/java/", b"")
         for source, target in files:
             zipped.write(source, target)
     with archive.open("rb") as stream:
