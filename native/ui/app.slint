@@ -278,8 +278,9 @@ export component AppWindow inherits Window {
         x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #001c0bb0;
         TouchArea { width: parent.width; height: parent.height; }
         Rectangle {
-            x: (parent.width - 380px * root.k) / 2; y: (parent.height - 280px * root.k) / 2;
-            width: 380px * root.k; height: 280px * root.k;
+            property <length> card-height: root.login-code == "" ? 170px * root.k : 280px * root.k;
+            x: (parent.width - 380px * root.k) / 2; y: (parent.height - self.card-height) / 2;
+            width: 380px * root.k; height: self.card-height;
             border-radius: 16px * root.k; border-width: 1px * root.k; border-color: #78b37c;
             background: #193222;
             drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #001405a0;
@@ -287,7 +288,7 @@ export component AppWindow inherits Window {
             Text { x: 24px * root.k; y: 72px * root.k; width: parent.width - 48px * root.k; text: root.login-code == "" ? root.login-status : tr.login-instruction; color: #d7f1d7; font-size: 12px * root.k; horizontal-alignment: center; wrap: word-wrap; }
             Text { x: 24px * root.k; y: 113px * root.k; width: parent.width - 48px * root.k; text: root.login-code; color: #b8ed85; font-family: "Unbounded"; font-size: 28px * root.k; font-weight: 700; horizontal-alignment: center; }
             if root.login-code != "": DarkButton { zoom: root.k; x: 35px * root.k; y: 165px * root.k; width: parent.width - 70px * root.k; height: 42px * root.k; selected-color: #294632; hover-color: #31573c; outlined: true; label: tr.login-open-browser; clicked => { root.open-login-url(); } }
-            DarkButton { zoom: root.k; x: 35px * root.k; y: 222px * root.k; width: parent.width - 70px * root.k; height: 36px * root.k; idle-color: #294632; hover-color: #31573c; label: tr.login-cancel; clicked => { root.cancel-login(); } }
+            DarkButton { zoom: root.k; x: 35px * root.k; y: root.login-code == "" ? 112px * root.k : 222px * root.k; width: parent.width - 70px * root.k; height: 36px * root.k; idle-color: #294632; hover-color: #31573c; label: tr.login-cancel; clicked => { root.cancel-login(); } }
         }
     }
     }
