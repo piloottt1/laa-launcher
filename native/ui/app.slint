@@ -10,7 +10,8 @@ export struct Texts {
     language: string, ready: string, checking: string, preparing: string,
     launching: string, started: string, nickname-error: string,
     catalog-error: string, update-error: string, ely-opened: string,
-    close: string, data-preserved: string,
+    close: string, data-preserved: string, login-title: string, login-instruction: string,
+    login-open-browser: string, login-cancel: string,
 }
 
 component DarkButton inherits Rectangle {
@@ -68,6 +69,10 @@ export component AppWindow inherits Window {
     in property <string> status: "";
     in property <bool> busy: false;
     in property <string> ely-account: "";
+    in-out property <bool> login-open: false;
+    in property <string> login-code: "";
+    in property <string> login-url: "";
+    in property <string> login-status: "";
     in-out property <bool> activity-open: false;
     in-out property <bool> activity-error: false;
     in property <string> activity-title: "";
@@ -80,7 +85,7 @@ export component AppWindow inherits Window {
     property <float> k: Math.min(1.6, Math.min(root.width / 1020px, root.height / 680px));
     property <length> detail-gap: nickname-invalid && !ely-mode ? 20px * k : 0px;
     callback play(); callback save-settings(string, int, bool, bool);
-    callback login-ely(); callback open-pinecone(); callback open-discord();
+    callback login-ely(); callback cancel-login(); callback open-login-url(); callback open-pinecone(); callback open-discord();
     callback selected(int); callback language-changed(bool); callback memory-dragged(float);
     callback dismiss-activity();
     callback auth-mode-changed(bool);
@@ -236,11 +241,13 @@ export component AppWindow inherits Window {
     if activity-open: Rectangle {
         x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #001c0bb0;
         TouchArea { width: parent.width; height: parent.height; }
-        Rectangle {
+        activity-card := Rectangle {
+            property <length> action-y: activity-message-view.y + activity-message-view.height + 18px * root.k;
             x: (parent.width - (activity-error ? 380px : 330px) * root.k) / 2;
-            y: (parent.height - (activity-error ? 260px : activity-note && activity-has-progress ? 218px : activity-note ? 200px : activity-has-progress ? 188px : 180px) * root.k) / 2;
+            y: (parent.height - self.height) / 2;
             width: (activity-error ? 380px : 330px) * root.k;
-            height: (activity-error ? 260px : activity-note && activity-has-progress ? 218px : activity-note ? 200px : activity-has-progress ? 188px : 180px) * root.k;
+            height: action-y + (activity-error ? 38px : activity-has-progress ? 7px : 0px) * root.k
+                + (activity-note ? (activity-has-progress ? 30px : 23px) : 0px) * root.k + 20px * root.k;
             border-radius: 16px * root.k; border-width: 1px * root.k; border-color: #78b37c;
             background: #193222;
             drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #001405a0;
@@ -250,21 +257,37 @@ export component AppWindow inherits Window {
             if activity-error: Rectangle { x: (parent.width - 23px * root.k) / 2; y: 18px * root.k; width: 23px * root.k; height: 23px * root.k;
                 border-radius: 13px * root.k; border-width: 3px * root.k; border-color: #ff8b78; background: transparent;
             }
-            Text { x: 20px * root.k; y: 51px * root.k; width: parent.width - 40px * root.k; height: 49px * root.k;
-                text: activity-title; color: white; font-family: "Unbounded"; font-size: 15px * root.k; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
+            activity-title-view := Text { x: 20px * root.k; y: 55px * root.k; width: parent.width - 40px * root.k;
+                text: activity-title; color: white; font-family: "Unbounded"; font-size: 15px * root.k; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top;
             }
-            Text { x: 24px * root.k; y: 107px * root.k; width: parent.width - 48px * root.k; height: activity-error ? 88px * root.k : 42px * root.k;
-                text: activity-message; color: #d7f1d7; font-size: 12px * root.k; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
+            activity-message-view := Text { x: 24px * root.k; y: activity-title-view.y + activity-title-view.height + 14px * root.k; width: parent.width - 48px * root.k;
+                text: activity-message; color: #d7f1d7; font-size: 12px * root.k; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top;
             }
-            if activity-has-progress: Rectangle { x: 30px * root.k; y: 163px * root.k; width: parent.width - 60px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: #4d5550;
+            if activity-has-progress: Rectangle { x: 30px * root.k; y: activity-card.action-y; width: parent.width - 60px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: #4d5550;
                 Rectangle { x: 0px; y: 0px; width: parent.width * Math.max(0, Math.min(1, root.activity-progress)); height: parent.height; border-radius: 4px * root.k; background: #b8ed85;
                     animate width { duration: 100ms; }
                 }
             }
-            if activity-note: Text { x: 20px * root.k; y: (activity-has-progress ? 188px : 163px) * root.k; width: parent.width - 40px * root.k; text: tr.data-preserved; color: #a8cfaa; font-size: 11px * root.k; horizontal-alignment: center; }
-            if activity-error: DarkButton { zoom: root.k; x: (parent.width - 116px * root.k) / 2; y: 207px * root.k; width: 116px * root.k; height: 38px * root.k;
+            if activity-note: Text { x: 20px * root.k; y: activity-card.action-y + (activity-has-progress ? 19px : 5px) * root.k; width: parent.width - 40px * root.k; text: tr.data-preserved; color: #a8cfaa; font-size: 11px * root.k; horizontal-alignment: center; }
+            if activity-error: DarkButton { zoom: root.k; x: (parent.width - 116px * root.k) / 2; y: activity-card.action-y; width: 116px * root.k; height: 38px * root.k;
                 idle-color: #b8ec83; hover-color: #c7fa99; text-color: #174117; label: tr.close; clicked => { root.dismiss-activity(); }
             }
+        }
+    }
+    if login-open: Rectangle {
+        x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #001c0bb0;
+        TouchArea { width: parent.width; height: parent.height; }
+        Rectangle {
+            x: (parent.width - 380px * root.k) / 2; y: (parent.height - 280px * root.k) / 2;
+            width: 380px * root.k; height: 280px * root.k;
+            border-radius: 16px * root.k; border-width: 1px * root.k; border-color: #78b37c;
+            background: #193222;
+            drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #001405a0;
+            Text { x: 24px * root.k; y: 24px * root.k; width: parent.width - 48px * root.k; text: tr.login-title; color: white; font-family: "Unbounded"; font-size: 17px * root.k; font-weight: 600; horizontal-alignment: center; }
+            Text { x: 24px * root.k; y: 72px * root.k; width: parent.width - 48px * root.k; text: root.login-code == "" ? root.login-status : tr.login-instruction; color: #d7f1d7; font-size: 12px * root.k; horizontal-alignment: center; wrap: word-wrap; }
+            Text { x: 24px * root.k; y: 113px * root.k; width: parent.width - 48px * root.k; text: root.login-code; color: #b8ed85; font-family: "Unbounded"; font-size: 28px * root.k; font-weight: 700; horizontal-alignment: center; }
+            if root.login-code != "": DarkButton { zoom: root.k; x: 35px * root.k; y: 165px * root.k; width: parent.width - 70px * root.k; height: 42px * root.k; selected-color: #294632; hover-color: #31573c; outlined: true; label: tr.login-open-browser; clicked => { root.open-login-url(); } }
+            DarkButton { zoom: root.k; x: 35px * root.k; y: 222px * root.k; width: parent.width - 70px * root.k; height: 36px * root.k; idle-color: #294632; hover-color: #31573c; label: tr.login-cancel; clicked => { root.cancel-login(); } }
         }
     }
     }

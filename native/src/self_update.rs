@@ -120,9 +120,9 @@ pub fn prepare(paths: &Paths, config: &AppConfig) -> Result<bool> {
     fs::create_dir_all(&stage)?;
     update::extract(&file, &stage, &|_| {})?;
     let exe = if cfg!(windows) {
-        "laa-launcher-native.exe"
+        "laa-launcher.exe"
     } else {
-        "laa-launcher-native"
+        "laa-launcher"
     };
     let helper = if cfg!(windows) {
         "laa-updater.exe"
@@ -130,13 +130,14 @@ pub fn prepare(paths: &Paths, config: &AppConfig) -> Result<bool> {
         "laa-updater"
     };
     if !stage.join(exe).is_file()
-        || !stage.join(helper).is_file()
+        || !stage.join("bin").join(helper).is_file()
         || stage.join("data").exists()
         || stage.join("java").exists()
+        || stage.join("bin").join("java").exists()
     {
         bail!("invalidUpdatePackage");
     }
-    Command::new(stage.join(helper))
+    Command::new(stage.join("bin").join(helper))
         .arg(&paths.root)
         .arg(&stage)
         .arg(std::process::id().to_string())

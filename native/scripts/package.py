@@ -29,18 +29,18 @@ def main():
     version = __import__("tomllib").loads((NATIVE / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    archive = output / f"LAA-Launcher-Native-v{version}-{PLATFORM}-{ARCH}.zip"
+    archive = output / f"LAA-Launcher-v{version}-{PLATFORM}-{ARCH}.zip"
     files = []
-    for name in ("laa-launcher-native", "laa-updater"):
+    for name in ("laa-launcher", "laa-updater"):
         binary = target / "release" / (name + SUFFIX)
         if not binary.is_file():
             parser.error(f"missing built binary: {binary}")
-        files.append((binary, binary.name))
+        files.append((binary, binary.name if name == "laa-launcher" else f"bin/{binary.name}"))
     sources = [
         (NATIVE / "config", "config"),
         (NATIVE / "LICENSE", ""),
         (NATIVE / "third-party" / "fonts", "licenses/fonts"),
-        (vendor / "pinecone", "pinecone"),
+        (vendor / "pinecone", "bin/pinecone"),
     ]
     for source, prefix in sources:
         if source.is_file():

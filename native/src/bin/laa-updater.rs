@@ -69,10 +69,9 @@ fn apply_tree(
         }
         let source = entry.path();
         let relative = source.strip_prefix(stage).map_err(std::io::Error::other)?;
-        if relative
-            .components()
-            .next()
-            .is_some_and(|c| c.as_os_str() == "data" || c.as_os_str() == "java")
+        if relative.starts_with("data")
+            || relative.starts_with("java")
+            || relative.starts_with(Path::new("bin").join("java"))
         {
             return Err(std::io::Error::other("runtimeOrDataInUpdate"));
         }
@@ -120,9 +119,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err(error.into());
     }
     let exe = if cfg!(windows) {
-        "laa-launcher-native.exe"
+        "laa-launcher.exe"
     } else {
-        "laa-launcher-native"
+        "laa-launcher"
     };
     if let Err(error) = Command::new(root.join(exe))
         .current_dir(&root)

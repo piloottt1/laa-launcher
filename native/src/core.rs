@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Deserialize)]
@@ -393,7 +393,7 @@ pub fn pinecone(paths: &Paths) -> Result<PathBuf> {
     let names = &["pineconemc.exe", "elyprismlauncher.exe"][..];
     #[cfg(not(target_os = "windows"))]
     let names = &["pineconemc", "elyprismlauncher"][..];
-    find_file(&paths.root.join("pinecone"), names, 5).context("missingPinecone")
+    find_file(&paths.root.join("bin/pinecone"), names, 5).context("missingPinecone")
 }
 pub fn java(
     paths: &Paths,
@@ -430,6 +430,13 @@ fn write_config(path: &Path, values: &[(&str, String)]) -> Result<()> {
     Ok(())
 }
 pub fn prepare_pinecone(paths: &Paths, java: &Path, config: &AppConfig) -> Result<()> {
+    prepare_auth(paths, config)?;
+    write_config(
+        &paths.data.join("elyprismlauncher.cfg"),
+        &[("JavaPath", java.to_string_lossy().replace('\\', "/"))],
+    )
+}
+pub fn prepare_auth(paths: &Paths, config: &AppConfig) -> Result<()> {
     fs::create_dir_all(&paths.data)?;
     for name in ["PolyMC", "MultiMC", "Prism Launcher"] {
         let marker = paths.data.join(format!("{name}_nomigrate.txt"));
@@ -443,10 +450,7 @@ pub fn prepare_pinecone(paths: &Paths, java: &Path, config: &AppConfig) -> Resul
     }
     write_config(
         &cfg,
-        &[
-            ("JavaPath", java.to_string_lossy().replace('\\', "/")),
-            ("ElyClientIDOverride", config.ely_client_id.clone()),
-        ],
+        &[("ElyClientIDOverride", config.ely_client_id.clone())],
     )
 }
 pub fn prepare_instance(paths: &Paths, pack: &Pack, java: &Path, memory: u32) -> Result<()> {
@@ -469,7 +473,7 @@ pub fn prepare_instance(paths: &Paths, pack: &Pack, java: &Path, memory: u32) ->
 pub fn valid_nick(nick: &str) -> bool {
     (3..=16).contains(&nick.len()) && nick.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
-pub fn ensure_offline_account(paths: &Paths, nick: &str) -> Result<()> {
+pub fn ensure_offline_account(paths: &Paths, nick: &str) -> Result<String> {
     if !valid_nick(nick) {
         bail!("nicknameError");
     }
@@ -483,11 +487,14 @@ pub fn ensure_offline_account(paths: &Paths, nick: &str) -> Result<()> {
         bail!("invalidAccounts");
     }
     let accounts = list["accounts"].as_array_mut().unwrap();
-    if accounts
+    if let Some(account) = accounts
         .iter()
-        .any(|a| a["type"] == "Offline" && a["profile"]["name"] == nick)
+        .find(|a| a["type"] == "Offline" && a["profile"]["name"] == nick)
     {
-        return Ok(());
+        return account["profile"]["id"]
+            .as_str()
+            .map(str::to_owned)
+            .context("invalidAccounts");
     }
     let mut hash = md5::compute(format!("OfflinePlayer:{nick}")).0;
     hash[6] = (hash[6] & 0x0f) | 0x30;
@@ -496,9 +503,10 @@ pub fn ensure_offline_account(paths: &Paths, nick: &str) -> Result<()> {
     let iat = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let active = !accounts.iter().any(|a| a["active"] == true);
     accounts.push(json!({"type":"Offline","ygg":{"token":"0","iat":iat,"extra":{"userName":nick,"clientToken":uuid::Uuid::new_v4().simple().to_string()}},"profile":{"id":id,"name":nick,"skin":{"id":"","url":"","variant":""},"capes":[]},"active":active}));
-    atomic_json(&file, &list)
+    atomic_json(&file, &list)?;
+    Ok(id)
 }
-pub fn ely_account(paths: &Paths, config: &AppConfig) -> Result<String> {
+fn ely_account_profile(paths: &Paths, config: &AppConfig) -> Result<(String, String)> {
     let list: Value = serde_json::from_slice(
         &fs::read(paths.data.join("accounts.json")).context("elyLoginRequired")?,
     )?;
@@ -509,9 +517,33 @@ pub fn ely_account(paths: &Paths, config: &AppConfig) -> Result<String> {
                 .filter(|a| a["type"] == "Ely" && a["msa-client-id"] == config.ely_client_id)
                 .max_by_key(|a| a["active"] == true)
         })
-        .and_then(|a| a["profile"]["name"].as_str())
-        .map(str::to_owned)
+        .and_then(|a| {
+            Some((
+                a["profile"]["name"].as_str()?.to_owned(),
+                a["profile"]["id"].as_str()?.to_owned(),
+            ))
+        })
         .context("elyAccountMissing")
+}
+pub fn ely_account(paths: &Paths, config: &AppConfig) -> Result<String> {
+    Ok(ely_account_profile(paths, config)?.0)
+}
+pub fn start_ely_login(paths: &Paths, config: &AppConfig) -> Result<Child> {
+    prepare_auth(paths, config)?;
+    let binary = pinecone(paths)?;
+    Command::new(&binary)
+        .args([
+            "--dir",
+            paths.data.to_str().context("invalidPath")?,
+            "--laa-login",
+            "ely",
+        ])
+        .current_dir(binary.parent().unwrap())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("loginStartFailed")
 }
 pub fn spawn_pinecone(paths: &Paths, args: &[String]) -> Result<()> {
     let binary = pinecone(paths)?;
@@ -532,43 +564,27 @@ pub fn launch(
     status: impl Fn(&str, u8, Option<(u64, u64)>),
 ) -> Result<()> {
     let java = java(paths, config, pack.java.unwrap_or(25), status)?;
+    let profile_id = match settings.auth_mode.as_str() {
+        "ely" => ely_account_profile(paths, config)?.1,
+        _ => ensure_offline_account(paths, &settings.nick)?,
+    };
     prepare_instance(paths, pack, &java, settings.memory_mb)?;
     prepare_pinecone(paths, &java, config)?;
-    let profile = if settings.auth_mode == "ely" {
-        ely_account(paths, config)?
-    } else {
-        ensure_offline_account(paths, &settings.nick)?;
-        settings.nick.clone()
-    };
+    // Profile names can coincide across offline and Ely.by accounts.
+    // Our PineconeMC fork resolves the exact account ID in both CLI and IPC launches.
     let mut args = vec![
         "--dir".into(),
         paths.data.to_string_lossy().into_owned(),
         "--launch".into(),
         pack.instance_id.clone(),
-        "--profile".into(),
-        profile,
+        "--profile-id".into(),
+        profile_id,
         "--quiet-launch".into(),
     ];
     if !pack.server.is_empty() {
         args.extend(["--server".into(), pack.server.clone()]);
     }
     spawn_pinecone(paths, &args)
-}
-pub fn open_ely(
-    paths: &Paths,
-    config: &AppConfig,
-    status: impl Fn(&str, u8, Option<(u64, u64)>),
-) -> Result<()> {
-    let java = java(paths, config, 25, status)?;
-    prepare_pinecone(paths, &java, config)?;
-    spawn_pinecone(
-        paths,
-        &[
-            "--dir".into(),
-            paths.data.to_string_lossy().into_owned(),
-            "--ely-login".into(),
-        ],
-    )
 }
 pub fn open_pinecone(
     paths: &Paths,
@@ -608,4 +624,43 @@ pub fn sha256_file(path: &Path) -> Result<String> {
         hash.update(&buf[..n]);
     }
     Ok(format!("{:x}", hash.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selects_account_by_id_when_nicknames_match() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = Paths {
+            root: dir.path().to_path_buf(),
+            data: dir.path().join("data"),
+        };
+        fs::create_dir_all(&paths.data)?;
+        fs::write(
+            paths.data.join("accounts.json"),
+            serde_json::to_vec(&json!({
+                "formatVersion": 3,
+                "accounts": [
+                    {"type":"Offline","profile":{"id":"offline-id","name":"SameNick"}},
+                    {"type":"Ely","msa-client-id":"test-client","active":true,"profile":{"id":"ely-id","name":"SameNick"}}
+                ]
+            }))?,
+        )?;
+        let config: AppConfig = serde_json::from_value(json!({
+            "catalogUrl":"https://example.com/catalog.json",
+            "updatesManifest":"launcher-native.json",
+            "elyClientId":"test-client",
+            "discordUrl":"https://example.com",
+            "javaApiUrl":"https://example.com/{major}",
+            "translations":{}
+        }))?;
+        assert_eq!(ensure_offline_account(&paths, "SameNick")?, "offline-id");
+        assert_eq!(
+            ely_account_profile(&paths, &config)?,
+            ("SameNick".into(), "ely-id".into())
+        );
+        Ok(())
+    }
 }
