@@ -89,6 +89,8 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         login_title: t("loginTitle"),
         login_instruction: t("loginInstruction"),
         login_open_browser: t("loginOpenBrowser"),
+        login_copy_code: t("loginCopyCode"),
+        login_code_copied: t("loginCodeCopied"),
         login_cancel: t("loginCancel"),
     });
 }
@@ -98,6 +100,18 @@ fn language(english: &AtomicBool) -> &'static str {
     } else {
         "ru"
     }
+}
+
+fn ely_code_url(raw_url: &str, code: &str) -> String {
+    let Ok(mut url) = url::Url::parse(raw_url) else {
+        return raw_url.to_owned();
+    };
+    if url.scheme() != "https" || url.host_str() != Some("account.ely.by") || url.path() != "/code"
+    {
+        return raw_url.to_owned();
+    }
+    url.query_pairs_mut().append_pair("user_code", code);
+    url.to_string()
 }
 fn auth_status(ui: &AppWindow, paths: &Paths) -> String {
     let lang = if ui.get_english() { "en" } else { "ru" };
@@ -733,8 +747,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         {
             let login_url = login_url.clone();
+            let weak = weak.clone();
             ui.on_open_login_url(move || {
-                let url = login_url.lock().unwrap().clone();
+                let raw_url = login_url.lock().unwrap().clone();
+                let code = weak
+                    .upgrade()
+                    .map(|ui| ui.get_login_code().to_string())
+                    .unwrap_or_default();
+                let url = ely_code_url(&raw_url, &code);
                 if url.starts_with("https://") {
                     #[cfg(target_os = "windows")]
                     let _ = std::process::Command::new("rundll32.exe")
@@ -747,6 +767,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
         }
+        {
+            let weak = weak.clone();
+            ui.on_copy_login_code(move || {
+                if let Some(ui) = weak.upgrade() {
+                    let code = ui.get_login_code().to_string();
+                    if !code.is_empty()
+                        && arboard::Clipboard::new()
+                            .and_then(|mut clipboard| clipboard.set_text(code))
+                            .is_ok()
+                    {
+                        ui.set_login_code_copied(true);
+                    }
+                }
+            });
+        }
         ui.on_login_ely(move || {
             if login_active.swap(true, Ordering::SeqCst) {
                 return;
@@ -754,6 +789,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cancelled.store(false, Ordering::SeqCst);
             if let Some(ui) = weak.upgrade() {
                 ui.set_login_code("".into());
+                ui.set_login_code_copied(false);
                 ui.set_login_url("".into());
                 ui.set_login_status(
                     core::tr(&paths, language(&english), "loginStarting", &[]).into(),
@@ -929,7 +965,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::memory_from_ratio;
+    use super::{ely_code_url, memory_from_ratio};
+    #[test]
+    fn ely_page_receives_device_code() {
+        assert_eq!(
+            ely_code_url("https://account.ely.by/code", "ABCD-1234"),
+            "https://account.ely.by/code?user_code=ABCD-1234"
+        );
+        assert_eq!(
+            ely_code_url("https://example.com/code", "ABCD-1234"),
+            "https://example.com/code"
+        );
+    }
     #[test]
     fn slider_stays_inside_memory_limits() {
         assert_eq!(memory_from_ratio(-2.0), 2048);
