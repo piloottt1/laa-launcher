@@ -64,8 +64,7 @@
         "See you\nat the base."
       ],
       "preserve": {
-        "paths": ["saves", "journeymap", "screenshots", "visualprospecting", "TCNodeTracker", "serverutilities", "shaderpacks", "resourcepacks", "servers.dat"],
-        "optionsTxt": true,
+        "paths": ["saves", "journeymap", "screenshots", "visualprospecting", "TCNodeTracker", "serverutilities", "shaderpacks", "resourcepacks", "servers.dat", "options.txt"],
         "modifiedConfigs": true,
         "addedMods": true
       }
