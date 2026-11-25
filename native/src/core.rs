@@ -140,7 +140,6 @@ pub struct Pack {
 #[serde(rename_all = "camelCase")]
 pub struct PreservePolicy {
     pub paths: Vec<String>,
-    pub options_txt: bool,
     pub modified_configs: bool,
     pub added_mods: bool,
 }
