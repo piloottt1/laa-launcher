@@ -10,17 +10,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use zip::ZipArchive;
 
 type ConfigIndex = HashMap<String, (u64, u32)>;
-const KEEP: &[&str] = &[
-    "saves",
-    "journeymap",
-    "screenshots",
-    "visualprospecting",
-    "TCNodeTracker",
-    "serverutilities",
-    "shaderpacks",
-    "resourcepacks",
-    "servers.dat",
-];
 pub struct UpdateEvent {
     pub key: &'static str,
     pub args: Vec<(String, String)>,
@@ -154,6 +143,12 @@ fn crc(path: &Path) -> Result<u32> {
     Ok(hasher.finalize())
 }
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    if from
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Ok(());
+    }
     if from.is_file() {
         fs::create_dir_all(to.parent().unwrap())?;
         fs::copy(from, to)?;
@@ -176,15 +171,22 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
 fn preserve(
     previous: &Path,
     next: &Path,
+    policy: &core::PreservePolicy,
     config_index: Option<&ConfigIndex>,
     mods_index: Option<&ConfigIndex>,
 ) -> Result<()> {
     let old = previous.join(".minecraft");
     let new = next.join(".minecraft");
-    for name in KEEP {
-        copy_tree(&old.join(name), &new.join(name))?;
+    for name in &policy.paths {
+        let source = old.join(name);
+        if let (Ok(root), Ok(resolved)) = (old.canonicalize(), source.canonicalize()) {
+            if !resolved.starts_with(root) {
+                bail!("unsafePath");
+            }
+        }
+        copy_tree(&source, &new.join(name))?;
     }
-    if old.exists() {
+    if policy.options_txt && old.exists() {
         for entry in fs::read_dir(&old)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().to_string();
@@ -221,9 +223,16 @@ fn preserve(
         }
         Ok(())
     }
-    visit(&old.join("config"), previous, next, config_index)?;
+    if policy.modified_configs
+        && !old
+            .join("config")
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        visit(&old.join("config"), previous, next, config_index)?;
+    }
     // Retain jars that were added by the player, but let the new pack replace official mods.
-    if let Some(index) = mods_index {
+    if let Some(index) = mods_index.filter(|_| policy.added_mods) {
         let mods = old.join("mods");
         fn extras(dir: &Path, old: &Path, new: &Path, index: &ConfigIndex) -> Result<()> {
             if !dir.exists() {
@@ -251,7 +260,12 @@ fn preserve(
             }
             Ok(())
         }
-        extras(&mods, previous, next, index)?;
+        if !mods
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            extras(&mods, previous, next, index)?;
+        }
     }
     Ok(())
 }
@@ -328,7 +342,13 @@ pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Resu
             let mods_index = old_archive
                 .as_deref()
                 .and_then(|a| archive_index(a, ".minecraft/mods/"));
-            preserve(&backup, &target, config_index.as_ref(), mods_index.as_ref())?;
+            preserve(
+                &backup,
+                &target,
+                pack.preserve.as_ref().context("invalidPackRecord")?,
+                config_index.as_ref(),
+                mods_index.as_ref(),
+            )?;
         }
         let mut state = core::pack_state(paths);
         state[&pack.id] = json!({"version": pack.version, "instanceId": pack.instance_id, "updatedAt": now.to_string()});
@@ -376,6 +396,10 @@ mod tests {
         fs::create_dir_all(previous.join(".minecraft/config"))?;
         fs::create_dir_all(previous.join(".minecraft/mods"))?;
         fs::create_dir_all(next.join(".minecraft/mods"))?;
+        fs::create_dir_all(previous.join(".minecraft/saves/world"))?;
+        fs::write(previous.join(".minecraft/saves/world/level.dat"), "world")?;
+        fs::write(previous.join(".minecraft/servers.dat"), "servers")?;
+        fs::write(previous.join(".minecraft/options.txt"), "settings")?;
         fs::write(previous.join(".minecraft/config/player.cfg"), "changed")?;
         fs::write(previous.join(".minecraft/mods/custom.jar"), "custom")?;
         fs::write(
@@ -385,7 +409,19 @@ mod tests {
         fs::write(next.join(".minecraft/mods/official.jar"), "official-new")?;
         let config_index = archive_index(&old_zip, ".minecraft/config/");
         let mods_index = archive_index(&old_zip, ".minecraft/mods/");
-        preserve(&previous, &next, config_index.as_ref(), mods_index.as_ref())?;
+        let policy = core::PreservePolicy {
+            paths: vec!["saves".into(), "servers.dat".into()],
+            options_txt: true,
+            modified_configs: true,
+            added_mods: true,
+        };
+        preserve(
+            &previous,
+            &next,
+            &policy,
+            config_index.as_ref(),
+            mods_index.as_ref(),
+        )?;
         assert_eq!(
             fs::read_to_string(next.join(".minecraft/config/player.cfg"))?,
             "changed"
@@ -398,6 +434,38 @@ mod tests {
             fs::read_to_string(next.join(".minecraft/mods/official.jar"))?,
             "official-new"
         );
+        assert_eq!(
+            fs::read_to_string(next.join(".minecraft/saves/world/level.dat"))?,
+            "world"
+        );
+        assert_eq!(
+            fs::read_to_string(next.join(".minecraft/servers.dat"))?,
+            "servers"
+        );
+        assert_eq!(
+            fs::read_to_string(next.join(".minecraft/options.txt"))?,
+            "settings"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn policy_can_disable_all_preservation() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let old = temp.path().join("old");
+        let new = temp.path().join("new");
+        fs::create_dir_all(old.join(".minecraft/saves"))?;
+        fs::write(old.join(".minecraft/saves/world.dat"), "world")?;
+        fs::write(old.join(".minecraft/options.txt"), "settings")?;
+        let policy = core::PreservePolicy {
+            paths: vec![],
+            options_txt: false,
+            modified_configs: false,
+            added_mods: false,
+        };
+        preserve(&old, &new, &policy, None, None)?;
+        assert!(!new.join(".minecraft/saves/world.dat").exists());
+        assert!(!new.join(".minecraft/options.txt").exists());
         Ok(())
     }
 }

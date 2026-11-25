@@ -62,7 +62,13 @@
         "Your quests\nare waiting.",
         "Connect the pipes\nand get going.",
         "See you\nat the base."
-      ]
+      ],
+      "preserve": {
+        "paths": ["saves", "journeymap", "screenshots", "visualprospecting", "TCNodeTracker", "serverutilities", "shaderpacks", "resourcepacks", "servers.dat"],
+        "optionsTxt": true,
+        "modifiedConfigs": true,
+        "addedMods": true
+      }
     }
   ]
 }

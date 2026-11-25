@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -133,6 +133,16 @@ pub struct Pack {
     pub splashes: Vec<String>,
     #[serde(default)]
     pub splashes_en: Vec<String>,
+    pub preserve: Option<PreservePolicy>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreservePolicy {
+    pub paths: Vec<String>,
+    pub options_txt: bool,
+    pub modified_configs: bool,
+    pub added_mods: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -338,6 +348,15 @@ fn valid_id(s: &str, max: usize, extra: &str) -> bool {
 fn valid_artifact(url: &str, hash: &str) -> bool {
     url.starts_with("https://") && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
+fn valid_preserve_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains('\\')
+        && !path.contains(':')
+        && !path.split('/').any(str::is_empty)
+        && Path::new(path)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
 pub fn validate_catalog(catalog: &Catalog) -> Result<()> {
     if catalog.schema != 1
         || !valid_id(&catalog.launcher.version, 80, "._-")
@@ -356,6 +375,13 @@ pub fn validate_catalog(catalog: &Catalog) -> Result<()> {
             || !matches!(p.java, None | Some(8) | Some(25))
         {
             bail!("invalidPackRecord|id={}", p.id);
+        }
+        let policy = p.preserve.as_ref().context("invalidPackRecord")?;
+        let mut paths = std::collections::HashSet::new();
+        for path in &policy.paths {
+            if !valid_preserve_path(path) || !paths.insert(path.to_ascii_lowercase()) {
+                bail!("invalidPackRecord|id={}", p.id);
+            }
         }
     }
     Ok(())
@@ -629,6 +655,14 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preserve_paths_reject_traversal() {
+        assert!(valid_preserve_path("saves/world"));
+        assert!(valid_preserve_path("Мои карты"));
+        for path in ["../outside", "/outside", "C:/outside", "a\\b", "a//b", ""] {
+            assert!(!valid_preserve_path(path), "{path}");
+        }
+    }
 
     #[test]
     fn selects_account_by_id_when_nicknames_match() -> Result<()> {
