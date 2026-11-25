@@ -8,7 +8,7 @@ export struct Texts {
     nickname-hint: string, memory: string, account: string, offline: string,
     ely-login: string, ely-switch: string, ely-connected: string, pinecone-settings: string, no-ely-account: string,
     language: string, ready: string, checking: string, preparing: string,
-    launching: string, started: string, nickname-error: string,
+    launching: string, started: string, stop-game: string, stopping-game: string, nickname-error: string,
     catalog-error: string, update-error: string, ely-opened: string,
     close: string, data-preserved: string, login-title: string, login-instruction: string,
     login-open-browser: string, login-copy-code: string, login-code-copied: string, login-cancel: string,
@@ -68,6 +68,8 @@ export component AppWindow inherits Window {
     in property <string> splash: "";
     in property <string> status: "";
     in property <bool> busy: false;
+    in-out property <bool> game-running: false;
+    in-out property <bool> game-stopping: false;
     in property <string> ely-account: "";
     in-out property <bool> login-open: false;
     in property <string> login-code: "";
@@ -85,7 +87,7 @@ export component AppWindow inherits Window {
     in property <Texts> tr;
     property <float> k: Math.min(1.6, Math.min(root.width / 1020px, root.height / 680px));
     property <length> detail-gap: nickname-invalid && !ely-mode ? 20px * k : 0px;
-    callback play(); callback save-settings(string, int, bool, bool);
+    callback play(); callback force-stop-game(); callback save-settings(string, int, bool, bool);
     callback login-ely(); callback cancel-login(); callback open-login-url(); callback copy-login-code(); callback open-pinecone(); callback open-discord();
     callback selected(int); callback language-changed(bool); callback memory-dragged(float);
     callback dismiss-activity();
@@ -160,11 +162,11 @@ export component AppWindow inherits Window {
         }
     }
     Rectangle {
-        x: 261px * root.k + (canvas.width - 290px * root.k - 330px * root.k) / 2; y: canvas.height - 176px * root.k; width: 330px * root.k; height: 76px * root.k; border-radius: 12px * root.k; background: play-hit.has-hover && !busy ? #c7fa99 : #b8ed85;
+        x: 261px * root.k + (canvas.width - 290px * root.k - 330px * root.k) / 2; y: canvas.height - 176px * root.k; width: 330px * root.k; height: 76px * root.k; border-radius: 12px * root.k; background: game-running ? (play-hit.has-hover ? #ffc5b4 : #ffb39d) : play-hit.has-hover && !busy ? #c7fa99 : #b8ed85;
         drop-shadow-offset-y: 8px * root.k; drop-shadow-blur: 30px * root.k; drop-shadow-color: #004a1b80;
         animate background { duration: 120ms; }
-        Text { text: busy ? tr.wait : ely-mode && ely-account == "" ? tr.setup-ely : packs.length > selected-index && !packs[selected-index].installed ? tr.install-and-play : tr.play; color: #143d14; font-family: "Unbounded"; font-size: 21px * root.k; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-        play-hit := TouchArea { enabled: !busy; mouse-cursor: pointer; clicked => { root.play(); } }
+        Text { text: game-running ? (game-stopping ? tr.stopping-game : tr.stop-game) : busy ? tr.wait : ely-mode && ely-account == "" ? tr.setup-ely : packs.length > selected-index && !packs[selected-index].installed ? tr.install-and-play : tr.play; color: game-running ? #5b1e16 : #143d14; font-family: "Unbounded"; font-size: game-running ? 15px * root.k : 21px * root.k; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        play-hit := TouchArea { enabled: game-running ? !game-stopping : !busy; mouse-cursor: pointer; clicked => { if (root.game-running) { root.force-stop-game(); } else { root.play(); } } }
     }
     Rectangle { x: 261px * root.k; y: canvas.height - 65px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: #d7ff9f; }
     Text { x: 276px * root.k; y: canvas.height - 72px * root.k; width: canvas.width - 300px * root.k; height: 23px * root.k; text: status; color: #e1f8de; font-size: 11px * root.k; vertical-alignment: center; }

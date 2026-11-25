@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 mod core;
+mod game_process;
 mod java_runtime;
 mod self_update;
 mod transfer;
@@ -14,6 +15,8 @@ use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
+use sysinfo::System;
 
 slint::include_modules!();
 
@@ -80,6 +83,8 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         preparing: t("preparing"),
         launching: t("launching"),
         started: t("started"),
+        stop_game: t("stopGame"),
+        stopping_game: t("stoppingGame"),
         nickname_error: t("nicknameError"),
         catalog_error: t("catalogError"),
         update_error: t("updateError"),
@@ -384,6 +389,80 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let catalog: Arc<Mutex<Option<Catalog>>> = Arc::new(Mutex::new(None));
     let english = Arc::new(AtomicBool::new(saved.language == "en"));
+    let launch_busy = Arc::new(AtomicBool::new(false));
+    let launch_pending = Arc::new(AtomicBool::new(false));
+    let seen_game = Arc::new(AtomicBool::new(false));
+    let stop_requested = Arc::new(AtomicBool::new(false));
+    let pending_since = Arc::new(Mutex::new(None::<Instant>));
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        let launch_pending = launch_pending.clone();
+        let seen_game = seen_game.clone();
+        let stop_requested = stop_requested.clone();
+        let pending_since = pending_since.clone();
+        thread::spawn(move || {
+            let Ok(mut system) = System::new() else {
+                return;
+            };
+            loop {
+                let pids = game_process::running(&mut system, &paths.data);
+                if !pids.is_empty() {
+                    seen_game.store(true, Ordering::SeqCst);
+                    if stop_requested.load(Ordering::SeqCst) {
+                        game_process::stop(&system, &pids);
+                    }
+                } else if seen_game.swap(false, Ordering::SeqCst) {
+                    launch_pending.store(false, Ordering::SeqCst);
+                    stop_requested.store(false, Ordering::SeqCst);
+                    *pending_since.lock().unwrap() = None;
+                } else if launch_pending.load(Ordering::SeqCst) {
+                    let elapsed = pending_since.lock().unwrap().as_ref().map(Instant::elapsed);
+                    let timeout = if stop_requested.load(Ordering::SeqCst) {
+                        30
+                    } else {
+                        300
+                    };
+                    if elapsed.is_some_and(|elapsed| elapsed >= Duration::from_secs(timeout)) {
+                        launch_pending.store(false, Ordering::SeqCst);
+                        stop_requested.store(false, Ordering::SeqCst);
+                        *pending_since.lock().unwrap() = None;
+                    }
+                }
+                let active = !pids.is_empty() || launch_pending.load(Ordering::SeqCst);
+                let stopping = active && stop_requested.load(Ordering::SeqCst);
+                let weak = weak.clone();
+                let paths_ui = paths.clone();
+                if slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        let was_running = ui.get_game_running();
+                        ui.set_game_running(active);
+                        ui.set_game_stopping(stopping);
+                        if was_running && !active && !ui.get_busy() {
+                            ui.set_status(auth_status(&ui, &paths_ui).into());
+                        }
+                    }
+                })
+                .is_err()
+                {
+                    break;
+                }
+                thread::sleep(Duration::from_secs(2));
+            }
+        });
+    }
+    {
+        let stop_requested = stop_requested.clone();
+        let pending_since = pending_since.clone();
+        let weak = ui.as_weak();
+        ui.on_force_stop_game(move || {
+            stop_requested.store(true, Ordering::SeqCst);
+            *pending_since.lock().unwrap() = Some(Instant::now());
+            if let Some(ui) = weak.upgrade() {
+                ui.set_game_stopping(true);
+            }
+        });
+    }
     {
         let weak = ui.as_weak();
         ui.on_dismiss_activity(move || {
@@ -604,11 +683,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let config = config.clone();
         let english = english.clone();
         let catalog_ref = catalog.clone();
+        let launch_busy = launch_busy.clone();
+        let launch_pending = launch_pending.clone();
+        let pending_since = pending_since.clone();
         ui.on_play(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            if ui.get_busy() {
+            if ui.get_busy()
+                || ui.get_game_running()
+                || launch_busy.load(Ordering::SeqCst)
+                || launch_pending.load(Ordering::SeqCst)
+            {
                 return;
             }
             let index = ui.get_selected_index() as usize;
@@ -637,11 +723,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_status(core::tr(&paths, language(&english), "packNotLoaded", &[]).into());
                 return;
             };
+            if let Ok(mut system) = System::new() {
+                if !game_process::running(&mut system, &paths.data).is_empty() {
+                    ui.set_game_running(true);
+                    return;
+                }
+            }
+            if launch_busy.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            ui.set_busy(true);
             let weak = weak.clone();
             let paths = paths.clone();
             let config = config.clone();
             let english = english.clone();
             let catalog_ref = catalog_ref.clone();
+            let launch_busy = launch_busy.clone();
+            let launch_pending = launch_pending.clone();
+            let pending_since = pending_since.clone();
             thread::spawn(move || {
                 show_activity(
                     &weak,
@@ -701,13 +800,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         java_status(&weak, &paths, &english, key, major, progress);
                     })
                 })();
+                launch_busy.store(false, Ordering::SeqCst);
                 match result {
                     Ok(()) => {
+                        launch_pending.store(true, Ordering::SeqCst);
+                        *pending_since.lock().unwrap() = Some(Instant::now());
                         report(
                             &weak,
                             core::tr(&paths, language(&english), "started", &[]),
                             false,
                         );
+                        let weak_running = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_running.upgrade() {
+                                ui.set_game_running(true);
+                            }
+                        });
                         if let Some(c) = catalog_ref.lock().unwrap().as_ref() {
                             present_catalog(&weak, &paths, c);
                         }
