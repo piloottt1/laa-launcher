@@ -410,6 +410,7 @@ pub fn run(root: PathBuf) -> Result<()> {
     let media_rx: Rc<RefCell<Option<mpsc::Receiver<Result<(usize, String, Vec<String>)>>>>> =
         Rc::new(RefCell::new(None));
     let ui = EditorWindow::new()?;
+    ui.set_status(format!("Проект: {}", project.borrow().root.display()).into());
     {
         let weak = ui.as_weak();
         ui.on_copy_value(move |value| {
@@ -769,7 +770,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                     project.save()
                 })();
                 let message = match result {
-                    Ok(()) => "Проект сохранён".to_owned(),
+                    Ok(()) => format!("Сохранено: {}", project.borrow().root.display()),
                     Err(e) => e.to_string(),
                 };
                 ui.set_status(message.into());

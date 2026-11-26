@@ -47,11 +47,22 @@ impl AppConfig {
     }
 }
 pub fn local_translations(paths: &Paths, lang: &str) -> Value {
+    let bundled = if lang == "en" {
+        include_str!("../config/i18n/en.json")
+    } else {
+        include_str!("../config/i18n/ru.json")
+    };
+    let mut defaults: Value =
+        serde_json::from_str(bundled).unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
     let path = paths.config_dir().join(format!("i18n/{lang}.json"));
-    fs::read(path)
+    let local: Value = fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_else(|| Value::Object(serde_json::Map::new()))
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    if let (Some(defaults), Some(local)) = (defaults.as_object_mut(), local.as_object()) {
+        defaults.extend(local.clone());
+    }
+    defaults
 }
 pub fn refresh_translations(paths: &Paths, config: &AppConfig, lang: &str) -> Result<Value> {
     let relative = config.translations.get(lang).context("languageMissing")?;
@@ -662,6 +673,22 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bundled_translation_survives_outdated_download() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = Paths {
+            root: dir.path().to_path_buf(),
+            data: dir.path().join("data"),
+        };
+        fs::create_dir_all(paths.config_dir().join("i18n"))?;
+        fs::write(
+            paths.config_dir().join("i18n/ru.json"),
+            r#"{"packs":"СБОРКИ"}"#,
+        )?;
+        assert_eq!(tr(&paths, "ru", "packEditor", &[]), "Редактор сборок ↗");
+        Ok(())
+    }
+
     #[test]
     fn preserve_paths_reject_traversal() {
         assert!(valid_preserve_path("saves/world"));
