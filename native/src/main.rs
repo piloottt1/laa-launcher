@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 mod core;
+mod editor_profile;
 mod format_v3;
 mod game_process;
 mod java_runtime;
@@ -78,6 +79,8 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         ely_switch: t("switchEly"),
         ely_connected: t("elyConnectedShort"),
         pinecone_settings: t("pineconeSettings"),
+        change_profile: t("changeProfile"),
+        profile_label: t("profileLabel"),
         pack_editor: t("packEditor"),
         no_ely_account: t("noElyAccount"),
         language: t("language"),
@@ -510,6 +513,7 @@ fn present_catalog(ui: &slint::Weak<AppWindow>, paths: &Paths, catalog: &Catalog
                 ui.set_random_seed(random_seed());
                 ui.set_splash(splash(pack, ui.get_english()).into());
                 ui.set_accent_color(pack_accent(pack));
+                ui.set_editor_profile_name(editor_profile::current(&paths, pack).label.into());
                 update_card(&ui, &paths, pack, 0);
             }
         }
@@ -883,6 +887,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ui.set_splash(splash(pack, ui.get_english()).into());
                         ui.set_accent_color(pack_accent(pack));
                         ui.set_random_seed(random_seed());
+                        ui.set_editor_profile_name(
+                            editor_profile::current(&paths, pack).label.into(),
+                        );
                         update_card(&ui, &paths, pack, 0);
                     }
                 }
@@ -1277,6 +1284,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let paths = paths.clone();
         let english = english.clone();
         let catalog_ref = catalog.clone();
+        ui.on_choose_editor_profile(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let pack = catalog_ref
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|catalog| catalog.packs.get(ui.get_selected_index() as usize))
+                .cloned();
+            let Some(pack) = pack.filter(|pack| pack.v3.is_some()) else {
+                report_error(
+                    &weak,
+                    &paths,
+                    &english,
+                    "Выбери сборку с профилем оформления".to_owned(),
+                );
+                return;
+            };
+            match editor_profile::choose(&paths, &pack) {
+                Ok(Some(choice)) => ui.set_editor_profile_name(choice.label.into()),
+                Ok(None) => {}
+                Err(error) => report_error(&weak, &paths, &english, error.to_string()),
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        let english = english.clone();
+        let catalog_ref = catalog.clone();
         ui.on_open_pack_editor(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -1296,11 +1334,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 return;
             };
-            let archive = paths
-                .data
-                .join("profiles")
-                .join(format!("{}.laapack", pack.id));
-            let project = paths.data.join("editor-projects").join(&pack.id);
+            let choice = editor_profile::current(&paths, &pack);
             let filename = if cfg!(target_os = "windows") {
                 "laa-pack-editor.exe"
             } else {
@@ -1315,8 +1349,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .with_file_name(filename)
             };
             match std::process::Command::new(&executable)
-                .arg(&project)
-                .arg(&archive)
+                .arg(&choice.project)
+                .args(choice.archive.as_ref())
                 .spawn()
             {
                 Ok(_) => ui.set_status(core::tr(&paths, language(&english), "ready", &[]).into()),

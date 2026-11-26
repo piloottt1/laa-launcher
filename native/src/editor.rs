@@ -12,6 +12,38 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
+#[cfg(target_os = "windows")]
+fn round_editor_window(ui: &EditorWindow) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = ui.window().window_handle();
+    let Ok(handle) = handle.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const u32, size: u32) -> i32;
+    }
+    let round = 2u32;
+    let no_border = 0xffff_fffeu32;
+    unsafe {
+        DwmSetWindowAttribute(
+            handle.hwnd.get(),
+            33,
+            &round,
+            std::mem::size_of_val(&round) as u32,
+        );
+        DwmSetWindowAttribute(
+            handle.hwnd.get(),
+            34,
+            &no_border,
+            std::mem::size_of_val(&no_border) as u32,
+        );
+    }
+}
+
 struct Project {
     root: PathBuf,
     profile: Value,
@@ -915,6 +947,16 @@ pub fn run(root: PathBuf) -> Result<()> {
                 }
             },
         );
+    }
+    ui.show()?;
+    #[cfg(target_os = "windows")]
+    {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(16), move || {
+            if let Some(ui) = weak.upgrade() {
+                round_editor_window(&ui);
+            }
+        });
     }
     ui.run()?;
     Ok(())
