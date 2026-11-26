@@ -29,6 +29,8 @@
   "pineconeRunning": "Close PineconeMC before signing in",
   "pineconeSettings": "PineconeMC settings ↗",
   "packEditor": "Pack Editor ↗",
+  "changeProfile": "Change appearance profile",
+  "profileLabel": "Appearance profile",
   "noElyAccount": "No Ely.by account connected",
   "language": "LANGUAGE",
   "ready": "Ready to play",

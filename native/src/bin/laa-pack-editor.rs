@@ -9,9 +9,13 @@ mod editor;
 mod template;
 
 use anyhow::{bail, Context, Result};
+use sha2::{Digest, Sha256};
+use slint::ComponentHandle;
+use std::cell::RefCell;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use zip::ZipArchive;
 
 slint::include_modules!();
@@ -90,12 +94,264 @@ fn import_project(project: &Path, archive: &Path) -> Result<()> {
     Ok(())
 }
 
+fn editor_data() -> Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    let directory = executable
+        .parent()
+        .context("Editor executable has no directory")?;
+    let root = if directory.file_name().is_some_and(|name| name == "bin") {
+        directory.parent().context("Editor bin has no root")?
+    } else if directory
+        .file_name()
+        .is_some_and(|name| name == "debug" || name == "release")
+    {
+        directory
+            .parent()
+            .and_then(Path::parent)
+            .context("Editor target has no root")?
+    } else {
+        directory
+    };
+    Ok(root.join("data"))
+}
+
+fn recent_file(data: &Path) -> PathBuf {
+    data.join("editor-last-project.txt")
+}
+
+fn save_recent(data: &Path, project: &Path) -> Result<()> {
+    fs::create_dir_all(data)?;
+    fs::write(recent_file(data), project.to_string_lossy().as_bytes())?;
+    Ok(())
+}
+
+fn create_project(project: &Path) -> Result<()> {
+    if project.join("profile.json").exists() {
+        bail!("В этой папке уже есть profile.json");
+    }
+    fs::create_dir_all(project.join("lang"))?;
+    fs::create_dir_all(project.join("assets"))?;
+    let name = project
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("New Pack");
+    let id = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_owned();
+    let id = if id.is_empty() {
+        "custom-pack".to_owned()
+    } else {
+        id
+    };
+    let profile = serde_json::json!({
+        "schema": 1, "packId": id, "languages": ["ru", "en"], "defaultLanguage": "ru", "nameKey": "pack.name",
+        "java": 25, "server": "", "accentColor": "#00bf13",
+        "update": { "userWins": true, "keep": [], "packWins": ["mmc-pack.json", "instance.cfg"], "conflicts": "report" },
+        "appearance": { "fonts": [], "scenes": [{ "id": "home", "layers": [] }] }
+    });
+    fs::write(
+        project.join("profile.json"),
+        serde_json::to_vec_pretty(&profile)?,
+    )?;
+    let language = serde_json::json!({ "pack.name": name });
+    for code in ["ru", "en"] {
+        fs::write(
+            project.join("lang").join(format!("{code}.json")),
+            serde_json::to_vec_pretty(&language)?,
+        )?;
+    }
+    Ok(())
+}
+
+fn imported_project(data: &Path, archive: &Path) -> Result<PathBuf> {
+    if !archive
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("laapack"))
+    {
+        bail!("Выбери файл .laapack");
+    }
+    let mut file = File::open(archive)?;
+    if file.metadata()?.len() > 256 * 1024 * 1024 {
+        bail!("Архив слишком большой");
+    }
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
+    let digest = format!("{:x}", hash.finalize());
+    let project = data
+        .join("editor-projects")
+        .join("imports")
+        .join(&digest[..16]);
+    import_project(&project, archive)?;
+    Ok(project)
+}
+
+#[cfg(target_os = "windows")]
+fn round_welcome(ui: &EditorWelcomeWindow) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = ui.window().window_handle();
+    let Ok(handle) = handle.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const u32, size: u32) -> i32;
+    }
+    let round = 2u32;
+    let no_border = 0xffff_fffeu32;
+    unsafe {
+        DwmSetWindowAttribute(
+            handle.hwnd.get(),
+            33,
+            &round,
+            std::mem::size_of_val(&round) as u32,
+        );
+        DwmSetWindowAttribute(
+            handle.hwnd.get(),
+            34,
+            &no_border,
+            std::mem::size_of_val(&no_border) as u32,
+        );
+    }
+}
+
+fn welcome() -> Result<Option<PathBuf>> {
+    let data = editor_data()?;
+    let ui = EditorWelcomeWindow::new()?;
+    let recent = fs::read_to_string(recent_file(&data))
+        .ok()
+        .map(PathBuf::from)
+        .filter(|path| path.join("profile.json").is_file());
+    if let Some(path) = &recent {
+        ui.set_recent_name(
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Проект")
+                .into(),
+        );
+    }
+    let selected = Rc::new(RefCell::new(None));
+    {
+        let weak = ui.as_weak();
+        let selected = selected.clone();
+        let data = data.clone();
+        ui.on_open_project(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let Some(project) = rfd::FileDialog::new().pick_folder() else {
+                return;
+            };
+            if !project.join("profile.json").is_file() {
+                ui.set_status("В папке нет profile.json".into());
+                return;
+            }
+            let _ = save_recent(&data, &project);
+            *selected.borrow_mut() = Some(project);
+            let _ = ui.hide();
+            let _ = slint::quit_event_loop();
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let selected = selected.clone();
+        let data = data.clone();
+        ui.on_import_profile(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let Some(archive) = rfd::FileDialog::new()
+                .add_filter("LAA Pack", &["laapack"])
+                .pick_file()
+            else {
+                return;
+            };
+            match imported_project(&data, &archive) {
+                Ok(project) => {
+                    let _ = save_recent(&data, &project);
+                    *selected.borrow_mut() = Some(project);
+                    let _ = ui.hide();
+                    let _ = slint::quit_event_loop();
+                }
+                Err(error) => ui.set_status(error.to_string().into()),
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let selected = selected.clone();
+        let data = data.clone();
+        ui.on_create_project(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let Some(project) = rfd::FileDialog::new().pick_folder() else {
+                return;
+            };
+            match create_project(&project) {
+                Ok(()) => {
+                    let _ = save_recent(&data, &project);
+                    *selected.borrow_mut() = Some(project);
+                    let _ = ui.hide();
+                    let _ = slint::quit_event_loop();
+                }
+                Err(error) => ui.set_status(error.to_string().into()),
+            }
+        });
+    }
+    if let Some(recent) = recent {
+        let selected = selected.clone();
+        let weak = ui.as_weak();
+        ui.on_continue_project(move || {
+            if let Some(ui) = weak.upgrade() {
+                *selected.borrow_mut() = Some(recent.clone());
+                let _ = ui.hide();
+                let _ = slint::quit_event_loop();
+            }
+        });
+    }
+    ui.show()?;
+    #[cfg(target_os = "windows")]
+    {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(16), move || {
+            if let Some(ui) = weak.upgrade() {
+                round_welcome(&ui);
+            }
+        });
+    }
+    ui.run()?;
+    let result = selected.borrow().clone();
+    Ok(result)
+}
+
 fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let project = PathBuf::from(
-        args.next()
-            .context("Project directory argument is missing")?,
-    );
+    let project = if let Some(argument) = args.next() {
+        PathBuf::from(argument)
+    } else if let Some(project) = welcome()? {
+        project
+    } else {
+        return Ok(());
+    };
     if let Some(archive) = args.next() {
         import_project(&project, &PathBuf::from(archive))?;
     }
@@ -133,6 +389,19 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_project_has_editor_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = temp.path().join("Example Pack");
+        create_project(&project)?;
+        let profile: serde_json::Value =
+            serde_json::from_slice(&fs::read(project.join("profile.json"))?)?;
+        assert_eq!(profile["packId"], "example-pack");
+        assert!(project.join("lang/ru.json").is_file());
+        assert!(project.join("lang/en.json").is_file());
+        Ok(())
+    }
 
     #[test]
     fn imports_once_and_preserves_local_edits() -> Result<()> {

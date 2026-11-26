@@ -29,6 +29,8 @@
   "pineconeRunning": "Закрой окно PineconeMC перед входом",
   "pineconeSettings": "Настройки PineconeMC ↗",
   "packEditor": "Редактор сборок ↗",
+  "changeProfile": "Сменить профиль оформления",
+  "profileLabel": "Профиль оформления",
   "noElyAccount": "Аккаунт Ely.by не подключён",
   "language": "ЯЗЫК",
   "ready": "Готов к запуску",
