@@ -2,6 +2,11 @@ import "assets/Manrope.ttf";
 import "assets/Unbounded.ttf";
 
 export struct PackView { id: string, name: string, subtitle: string, description: string, version: string, installed-version: string, installed: bool }
+export struct CardLayer { kind: string, text: string, picture: image, font: string, font-size: float, color: color, x: float, y: float, w: float, h: float, opacity: float }
+export struct EditorLayerView { id: string, kind: string, text: string, picture: image, x: float, y: float, w: float, h: float, size: float, color: color, font: string, opacity: float }
+export struct EditorSceneView { id: string, versions: string }
+export struct EditorAssetView { path: string, size: string }
+export struct EditorTranslationView { key: string, ru: string, en: string }
 export struct Texts {
     packs: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
     not-installed: string, nickname: string, nickname-placeholder: string,
@@ -32,6 +37,190 @@ component DarkButton inherits Rectangle {
     animate background { duration: 120ms; }
     Text { text: root.label; color: root.text-color; font-size: 12px * zoom; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
     hit := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component EditorWindow inherits Window {
+    title: "LAA Pack Editor";
+    icon: @image-url("assets/laa-icon.png");
+    preferred-width: 1320px; preferred-height: 780px;
+    min-width: 1080px; min-height: 680px;
+    background: #12281b;
+    default-font-family: "Manrope";
+    in property <[EditorLayerView]> layers;
+    in property <[EditorSceneView]> scenes;
+    in property <[EditorAssetView]> assets;
+    in property <[EditorTranslationView]> translations;
+    in-out property <int> editor-tab: 0;
+    in-out property <int> selected-scene: 0;
+    in-out property <int> selected-translation: -1;
+    in-out property <string> scene-versions: "";
+    in-out property <string> translation-key: "";
+    in-out property <string> translation-ru: "";
+    in-out property <string> translation-en: "";
+    in-out property <int> selected-layer: -1;
+    in property <string> project-name: "";
+    in property <string> status: "";
+    in-out property <string> accent-input: "";
+    in-out property <color> preview-accent: #00bf13;
+    in-out property <string> java-input: "";
+    in-out property <string> server-input: "";
+    in-out property <string> field-id: "";
+    in-out property <string> field-type: "";
+    in-out property <string> field-key: "";
+    in-out property <string> field-asset: "";
+    in-out property <string> field-x: "";
+    in-out property <string> field-y: "";
+    in-out property <string> field-w: "";
+    in-out property <string> field-h: "";
+    in-out property <string> field-size: "";
+    in-out property <string> field-font: "";
+    in-out property <string> field-color: "";
+    in-out property <string> field-opacity: "";
+    in-out property <string> import-path: "";
+    callback select-layer(int);
+    callback add-layer(string);
+    callback delete-layer();
+    callback reorder-layer(int);
+    callback apply-fields();
+    callback save-project();
+    callback import-asset();
+    callback field-edited(int, string);
+    callback accent-edited(string);
+    callback select-scene(int);
+    callback add-scene();
+    callback apply-scene-versions();
+    callback select-translation(int);
+    callback add-translation();
+    callback delete-translation();
+    callback apply-translation();
+    Rectangle { x: 0px; y: 0px; width: parent.width; height: 62px; background: #064415;
+        Text { x: 24px; y: 14px; text: "LAA Pack Editor  ·  " + root.project-name; color: white; font-family: "Unbounded"; font-size: 18px; }
+        Text { x: parent.width - 750px; y: 6px; text: "Акцент"; color: #b8ed85; font-size: 10px; }
+        Rectangle { x: parent.width - 750px; y: 23px; width: 104px; height: 28px; background: #102218; border-radius: 5px;
+            TextInput { x: 7px; width: parent.width - 14px; height: parent.height; text <=> root.accent-input; color: white; font-size: 11px; edited => { root.accent-edited(root.accent-input); } }
+        }
+        Text { x: parent.width - 628px; y: 6px; text: "Java"; color: #b8ed85; font-size: 10px; }
+        Rectangle { x: parent.width - 628px; y: 23px; width: 62px; height: 28px; background: #102218; border-radius: 5px;
+            TextInput { x: 7px; width: parent.width - 14px; height: parent.height; text <=> root.java-input; color: white; font-size: 11px; }
+        }
+        Text { x: parent.width - 550px; y: 6px; text: "Сервер"; color: #b8ed85; font-size: 10px; }
+        Rectangle { x: parent.width - 550px; y: 23px; width: 376px; height: 28px; background: #102218; border-radius: 5px;
+            TextInput { x: 7px; width: parent.width - 14px; height: parent.height; text <=> root.server-input; color: white; font-size: 11px; }
+        }
+        DarkButton { x: parent.width - 130px; y: 12px; width: 106px; label: "Сохранить"; clicked => { root.save-project(); } }
+    }
+    Rectangle { x: 0px; y: 62px; width: parent.width; height: 42px; background: #0d3019;
+        for tab[index] in ["Карточки", "Ассеты", "Переводы"]: Rectangle {
+            x: 16px + index * 146px; y: 4px; width: 136px; height: 34px; border-radius: 7px;
+            background: root.editor-tab == index ? #3b5b44 : hit.has-hover ? #275037 : transparent;
+            Text { text: tab; color: white; font-size: 12px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+            hit := TouchArea { mouse-cursor: pointer; clicked => { root.editor-tab = index; } }
+        }
+    }
+    if root.editor-tab == 0: Rectangle { x: 0px; y: 104px; width: 228px; height: parent.height - 104px; background: #102218;
+        Text { x: 16px; y: 14px; text: "КАРТОЧКИ"; color: #b8ed85; font-size: 11px; font-weight: 800; }
+        Flickable { x: 12px; y: 36px; width: 204px; height: 106px; content-height: root.scenes.length * 42px;
+            for scene[index] in root.scenes: Rectangle {
+                x: 0px; y: index * 42px; width: 204px; height: 36px; border-radius: 6px;
+                background: index == root.selected-scene ? #315d3e : #20382a;
+                Text { x: 9px; y: 4px; width: 188px; text: scene.id; color: white; font-size: 11px; font-weight: 800; }
+                Text { x: 9px; y: 20px; width: 188px; text: scene.versions; color: #9bc9a3; font-size: 9px; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.select-scene(index); } }
+            }
+        }
+        DarkButton { x: 12px; y: 148px; width: 204px; height: 30px; label: "+ Карточка"; clicked => { root.add-scene(); } }
+        Text { x: 16px; y: 188px; text: "Версии (через запятую)"; color: #a8d7af; font-size: 10px; }
+        Rectangle { x: 12px; y: 206px; width: 204px; height: 32px; border-radius: 5px; background: #0d1e15;
+            TextInput { x: 8px; y: 0px; width: parent.width - 16px; height: parent.height; text <=> root.scene-versions; color: white; font-size: 10px; }
+        }
+        DarkButton { x: 12px; y: 243px; width: 204px; height: 30px; label: "Применить версии"; clicked => { root.apply-scene-versions(); } }
+        Text { x: 16px; y: 284px; text: "СЛОИ КАРТОЧКИ"; color: #b8ed85; font-size: 11px; font-weight: 800; }
+        Flickable { x: 12px; y: 308px; width: 204px; height: parent.height - 478px; content-height: root.layers.length * 50px;
+            for item[index] in root.layers: Rectangle {
+                x: 0px; y: index * 50px; width: 204px; height: 44px; border-radius: 7px;
+                background: index == root.selected-layer ? #315d3e : #20382a;
+                Text { x: 10px; y: 3px; width: 180px; text: item.id; color: white; font-size: 12px; font-weight: 700; }
+                Text { x: 10px; y: 22px; width: 180px; text: item.kind; color: #9bc9a3; font-size: 10px; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.select-layer(index); } }
+            }
+        }
+        DarkButton { x: 12px; y: parent.height - 150px; width: 96px; label: "+ Текст"; clicked => { root.add-layer("text"); } }
+        DarkButton { x: 120px; y: parent.height - 150px; width: 96px; label: "+ Картинка"; clicked => { root.add-layer("image"); } }
+        DarkButton { x: 12px; y: parent.height - 100px; width: 96px; label: "+ Видео"; clicked => { root.add-layer("video"); } }
+        DarkButton { x: 120px; y: parent.height - 100px; width: 96px; label: "Удалить"; clicked => { root.delete-layer(); } }
+        DarkButton { x: 12px; y: parent.height - 50px; width: 96px; label: "↑"; clicked => { root.reorder-layer(-1); } }
+        DarkButton { x: 120px; y: parent.height - 50px; width: 96px; label: "↓"; clicked => { root.reorder-layer(1); } }
+    }
+    if root.editor-tab == 0: Rectangle { x: 228px; y: 104px; width: parent.width - 628px; height: parent.height - 104px; background: #173323;
+        Text { x: 24px; y: 17px; text: "ПРЕДПРОСМОТР"; color: #b8ed85; font-size: 11px; font-weight: 800; }
+        preview := Rectangle { x: 24px; y: 52px; width: parent.width - 48px; height: Math.min(parent.height - 112px, (parent.width - 48px) * 0.57); clip: true; border-radius: 18px; background: @linear-gradient(140deg, root.preview-accent.darker(60%), root.preview-accent.darker(25%)); animate background { duration: 450ms; }
+            for item[index] in root.layers: Rectangle {
+                x: parent.width * item.x; y: parent.height * item.y;
+                width: parent.width * item.w; height: parent.height * item.h;
+                background: transparent; opacity: item.opacity;
+                if item.kind == "image" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: cover; }
+                if item.kind == "text": Text { width: parent.width; height: parent.height; text: item.text; color: item.color; font-family: item.font; font-size: item.size * 1px; wrap: word-wrap; vertical-alignment: center; }
+                Rectangle { width: parent.width; height: parent.height; background: transparent; border-width: index == root.selected-layer ? 2px : 0px; border-color: #b8ed85; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.select-layer(index); } }
+            }
+        }
+        Text { x: 24px; y: parent.height - 46px; width: parent.width - 48px; text: root.status; color: #a8d7af; font-size: 11px; }
+    }
+    if root.editor-tab == 0: Rectangle { x: parent.width - 400px; y: 104px; width: 400px; height: parent.height - 104px; background: #102218;
+        Text { x: 18px; y: 14px; text: "СВОЙСТВА СЛОЯ"; color: #b8ed85; font-size: 11px; font-weight: 800; }
+        for field[index] in ["ID", "Тип", "Ключ перевода", "Файл в assets/", "X", "Y", "Ширина", "Высота", "Размер шрифта", "Шрифт", "Цвет", "Прозрачность"]: Text {
+            x: 18px + Math.mod(index, 2) * 190px; y: 52px + (index / 2) * 70px;
+            text: field; color: #a8d7af; font-size: 10px;
+        }
+        for field[index] in [root.field-id, root.field-type, root.field-key, root.field-asset, root.field-x, root.field-y, root.field-w, root.field-h, root.field-size, root.field-font, root.field-color, root.field-opacity]: Rectangle {
+            x: 18px + Math.mod(index, 2) * 190px; y: 68px + (index / 2) * 70px;
+            width: 174px; height: 36px; border-radius: 5px; border-width: 1px; border-color: #57715b; background: #0d1e15;
+            input := TextInput { x: 8px; y: 0px; width: parent.width - 16px; height: parent.height; text: field; color: white; font-size: 11px; edited => { root.field-edited(index, input.text); } }
+        }
+        DarkButton { x: 18px; y: 485px; width: 364px; label: "Применить свойства"; clicked => { root.apply-fields(); } }
+        Text { x: 18px; y: 545px; width: 364px; text: "В переводе доступны {version}, {server}, {java}, {javaPath}, {memoryGb} и {random:splash}."; color: #9bc9a3; font-size: 11px; wrap: word-wrap; }
+    }
+    if root.editor-tab == 1: Rectangle { x: 0px; y: 104px; width: parent.width; height: parent.height - 104px; background: #12281b;
+        Text { x: 28px; y: 22px; text: "АССЕТЫ"; color: #b8ed85; font-size: 13px; font-weight: 800; }
+        Text { x: 28px; y: 60px; width: parent.width - 56px; text: "Изображения, шрифты, GIF и видео хранятся в assets/. Для медиа выбери слой карточки, затем импортируй файл."; color: #a8d7af; font-size: 12px; }
+        Rectangle { x: 28px; y: 100px; width: parent.width - 240px; height: 40px; background: #0d1e15; border-radius: 6px; border-width: 1px; border-color: #57715b;
+            TextInput { x: 10px; width: parent.width - 20px; height: parent.height; text <=> root.import-path; color: white; font-size: 12px; }
+        }
+        DarkButton { x: parent.width - 196px; y: 100px; width: 168px; label: "Импортировать"; clicked => { root.import-asset(); } }
+        Flickable { x: 28px; y: 162px; width: parent.width - 56px; height: parent.height - 188px; content-height: root.assets.length * 44px;
+            for asset[index] in root.assets: Rectangle { x: 0px; y: index * 44px; width: parent.width; height: 40px; background: Math.mod(index, 2) == 0 ? #1a3825 : #203c2b; border-radius: 5px;
+                Text { x: 12px; width: parent.width - 130px; text: asset.path; color: white; font-size: 12px; vertical-alignment: center; }
+                Text { x: parent.width - 112px; width: 100px; text: asset.size; color: #9bc9a3; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+            }
+        }
+    }
+    if root.editor-tab == 2: Rectangle { x: 0px; y: 104px; width: parent.width; height: parent.height - 104px; background: #12281b;
+        Rectangle { x: 0px; y: 0px; width: 310px; height: parent.height; background: #102218;
+            Text { x: 18px; y: 18px; text: "КЛЮЧИ ПЕРЕВОДА"; color: #b8ed85; font-size: 12px; font-weight: 800; }
+            Flickable { x: 12px; y: 52px; width: 286px; height: parent.height - 112px; content-height: root.translations.length * 42px;
+                for entry[index] in root.translations: Rectangle { x: 0px; y: index * 42px; width: 286px; height: 38px; border-radius: 5px; background: index == root.selected-translation ? #315d3e : #20382a;
+                    Text { x: 9px; width: 268px; text: entry.key; color: white; font-size: 11px; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.select-translation(index); } }
+                }
+            }
+            DarkButton { x: 12px; y: parent.height - 52px; width: 138px; label: "+ Ключ"; clicked => { root.add-translation(); } }
+            DarkButton { x: 160px; y: parent.height - 52px; width: 138px; label: "Удалить"; clicked => { root.delete-translation(); } }
+        }
+        Text { x: 340px; y: 18px; text: "Ключ"; color: #a8d7af; font-size: 11px; }
+        Rectangle { x: 340px; y: 42px; width: parent.width - 370px; height: 38px; border-radius: 5px; background: #0d1e15; border-width: 1px; border-color: #57715b;
+            TextInput { x: 10px; width: parent.width - 20px; height: parent.height; text <=> root.translation-key; color: white; font-size: 12px; }
+        }
+        Text { x: 340px; y: 106px; text: "Русский"; color: #a8d7af; font-size: 11px; }
+        Rectangle { x: 340px; y: 130px; width: parent.width - 370px; height: 78px; border-radius: 5px; background: #0d1e15; border-width: 1px; border-color: #57715b;
+            TextInput { x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px; text <=> root.translation-ru; color: white; font-size: 12px; wrap: word-wrap; }
+        }
+        Text { x: 340px; y: 228px; text: "English"; color: #a8d7af; font-size: 11px; }
+        Rectangle { x: 340px; y: 252px; width: parent.width - 370px; height: 78px; border-radius: 5px; background: #0d1e15; border-width: 1px; border-color: #57715b;
+            TextInput { x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px; text <=> root.translation-en; color: white; font-size: 12px; wrap: word-wrap; }
+        }
+        DarkButton { x: 340px; y: 350px; width: parent.width - 370px; label: "Применить перевод"; clicked => { root.apply-translation(); } }
+        Text { x: 340px; y: 420px; width: parent.width - 370px; text: "Шаблоны: {version}, {server}, {java}, {javaPath}, {memoryGb}, {random:splash}. Случайный текст выбирается среди ключей splash1, splash2…"; color: #9bc9a3; font-size: 12px; wrap: word-wrap; }
+    }
 }
 
 component WindowControl inherits Rectangle {
@@ -66,6 +255,11 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-open: false;
     in-out property <bool> nickname-invalid: false;
     in property <string> splash: "";
+    in property <color> accent-color: #00bf13;
+    in property <[CardLayer]> card-layers;
+    in property <bool> custom-card: false;
+    in property <bool> has-media: false;
+    in-out property <int> random-seed: 0;
     in property <string> status: "";
     in property <bool> busy: false;
     in-out property <bool> game-running: false;
@@ -92,9 +286,11 @@ export component AppWindow inherits Window {
     callback selected(int); callback language-changed(bool); callback memory-dragged(float);
     callback dismiss-activity();
     callback auth-mode-changed(bool);
+    callback media-tick();
     Timer { interval: 16ms; running: root.activity-open && !root.activity-error; triggered => { root.spinner-step = Math.mod(root.spinner-step + 1, 60); } }
+    Timer { interval: 50ms; running: root.has-media && !root.settings-open; triggered => { root.media-tick(); } }
 
-    Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(155deg, #005b0c 0%, #007b0b 57%, #00bf13 100%); }
+    Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(155deg, root.accent-color.darker(65%) 0%, root.accent-color.darker(35%) 57%, root.accent-color 100%); animate background { duration: 450ms; } }
     canvas := Rectangle {
     x: 0px;
     y: 0px;
@@ -113,38 +309,39 @@ export component AppWindow inherits Window {
             }
             Text { x: 82px * root.k; y: 26px * root.k; text: "LAA Launcher"; color: white; font-family: "Unbounded"; font-weight: 700; font-size: 21px * root.k; letter-spacing: -0.8px * root.k; }
         }
-        DarkButton { zoom: root.k; x: parent.width - 252px * root.k; y: 21px * root.k; width: 100px * root.k; height: 36px * root.k; label: tr.settings; clicked => { root.settings-open = true; } }
+        DarkButton { zoom: root.k; x: parent.width - 252px * root.k; y: 21px * root.k; width: 100px * root.k; height: 36px * root.k; idle-color: root.accent-color.darker(65%); hover-color: root.accent-color.darker(40%); label: tr.settings; clicked => { root.settings-open = true; } }
         WindowControl { x: parent.width - 140px * root.k; y: 21px * root.k; zoom: root.k; kind: 0; clicked => { root.minimized = true; } }
         WindowControl { x: parent.width - 102px * root.k; y: 21px * root.k; zoom: root.k; kind: 1; clicked => { root.maximized = !root.maximized; } }
         WindowControl { x: parent.width - 64px * root.k; y: 21px * root.k; zoom: root.k; kind: 2; clicked => { root.close(); } }
     }
-    Text { x: 16px * root.k; y: 102px * root.k; text: tr.packs; color: #b9e98b; font-size: 10px * root.k; letter-spacing: 1.8px * root.k; font-weight: 800; }
+    Text { x: 16px * root.k; y: 102px * root.k; text: tr.packs; color: root.accent-color.brighter(70%); font-size: 10px * root.k; letter-spacing: 1.8px * root.k; font-weight: 800; }
     Flickable {
         x: 16px * root.k; y: 132px * root.k; width: 220px * root.k; height: canvas.height - 280px * root.k;
         content-height: packs.length * 88px * root.k;
         for item[index] in packs: Rectangle {
             x: 0px * root.k; y: index * 88px * root.k; width: 220px * root.k; height: 76px * root.k; border-radius: 13px * root.k;
             border-width: selected-index == index ? 2px * root.k : 1px * root.k;
-            border-color: selected-index == index ? #65ed82 : #3aa74c;
+            border-color: selected-index == index ? root.accent-color.brighter(45%) : root.accent-color.darker(30%);
             background: item-hit.has-hover ? #185a27 : selected-index == index ? #063e15 : #004312;
             animate background { duration: 120ms; }
             drop-shadow-offset-y: selected-index == index ? 7px * root.k : 0px;
             drop-shadow-blur: selected-index == index ? 20px * root.k : 0px;
             drop-shadow-color: selected-index == index ? #00350f50 : transparent;
-            Rectangle { x: 14px * root.k; y: 18px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: #b5f794; }
+            Rectangle { x: 14px * root.k; y: 18px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: root.accent-color.brighter(75%); }
             Text { x: 32px * root.k; y: 12px * root.k; width: 175px * root.k; text: item.name; color: white; font-size: 12px * root.k; font-weight: 800; }
             Text { x: 32px * root.k; y: 45px * root.k; width: 175px * root.k; text: item.installed ? item.installed-version : tr.not-installed; color: #afd5ab; font-size: 10px * root.k; }
             item-hit := TouchArea { mouse-cursor: pointer; clicked => { root.selected-index = index; root.selected(index); } }
         }
     }
-    Rectangle { x: 16px * root.k; y: canvas.height - 66px * root.k; width: 128px * root.k; height: 40px * root.k; border-radius: 9px * root.k; background: discord-hit.has-hover ? #005e13 : #003e0bba;
+    Rectangle { x: 16px * root.k; y: canvas.height - 66px * root.k; width: 128px * root.k; height: 40px * root.k; border-radius: 9px * root.k; background: discord-hit.has-hover ? root.accent-color.darker(35%) : root.accent-color.darker(70%);
         animate background { duration: 120ms; }
         Text { text: "Discord ↗"; color: #e6ffe1; font-size: 12px * root.k; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
         discord-hit := TouchArea { mouse-cursor: pointer; clicked => { root.open-discord(); } }
     }
     Rectangle {
         x: 261px * root.k; y: 118px * root.k; width: canvas.width - 290px * root.k; height: canvas.height - 320px * root.k;
-        border-radius: 21px * root.k; clip: true; background: @linear-gradient(140deg, #064b14 0%, #008115 100%);
+        border-radius: 21px * root.k; clip: true; background: @linear-gradient(140deg, root.accent-color.darker(60%) 0%, root.accent-color.darker(25%) 100%);
+        animate background { duration: 450ms; }
         border-width: 1px * root.k; border-color: #c8ffd21f;
         drop-shadow-offset-y: 24px * root.k;
         drop-shadow-blur: 65px * root.k;
@@ -152,23 +349,30 @@ export component AppWindow inherits Window {
         Rectangle { width: parent.width; height: parent.height; background: @radial-gradient(circle 320px * root.k at parent.width * 0.85 30px * root.k, #65ed8145 0%, #65ed8100 100%); }
         Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px * root.k; background: @linear-gradient(90deg, #c8ffd200 0%, #c8ffd24a 25%, #c8ffd24a 75%, #c8ffd200 100%); }
 
-        Rectangle { x: 43px * root.k; y: 66px * root.k; width: 23px * root.k; height: 1px * root.k; background: #d4ffac; }
-        header-label := Text { x: 77px * root.k; y: 49px * root.k; height: 36px * root.k; text: packs.length > selected-index ? packs[selected-index].subtitle.to-uppercase() : "LAA"; color: #d4ffac; font-size: 10px * root.k; letter-spacing: 1.7px * root.k; font-weight: 800; vertical-alignment: center; }
-        Rectangle { x: header-label.x + header-label.width + 15px * root.k; y: 49px * root.k; width: badge-text.width + 28px * root.k; height: 36px * root.k; border-radius: 18px * root.k; border-width: 1px * root.k; border-color: #4a7f4f; background: #1b3823;
+        if !root.custom-card: Rectangle { x: 43px * root.k; y: 66px * root.k; width: 23px * root.k; height: 1px * root.k; background: #d4ffac; }
+        header-label := Text { visible: !root.custom-card; x: 77px * root.k; y: 49px * root.k; height: 36px * root.k; text: packs.length > selected-index ? packs[selected-index].subtitle.to-uppercase() : "LAA"; color: #d4ffac; font-size: 10px * root.k; letter-spacing: 1.7px * root.k; font-weight: 800; vertical-alignment: center; }
+        if !root.custom-card: Rectangle { x: header-label.x + header-label.width + 15px * root.k; y: 49px * root.k; width: badge-text.width + 28px * root.k; height: 36px * root.k; border-radius: 18px * root.k; border-width: 1px * root.k; border-color: #4a7f4f; background: #1b3823;
             badge-text := Text { x: 14px * root.k; y: 0px; height: parent.height; text: packs.length > selected-index ? tr.pack-version + " " + packs[selected-index].version : ""; color: #edffdf; font-size: 10px * root.k; font-weight: 800; vertical-alignment: center; }
         }
-        Rectangle { x: 43px * root.k; y: 96px * root.k; width: parent.width - 86px * root.k; height: 180px * root.k; background: transparent;
+        if !root.custom-card: Rectangle { x: 43px * root.k; y: 96px * root.k; width: parent.width - 86px * root.k; height: 180px * root.k; background: transparent;
             Text { x: 0px; y: 0px; width: parent.width; height: parent.height; text: splash; color: white; font-family: "Unbounded"; font-size: 47px * root.k; font-weight: 600; letter-spacing: -3.5px * root.k; wrap: word-wrap; horizontal-alignment: left; vertical-alignment: center; }
+        }
+        for layer in root.card-layers: Rectangle {
+            x: parent.width * layer.x; y: parent.height * layer.y;
+            width: parent.width * layer.w; height: parent.height * layer.h;
+            background: transparent; opacity: layer.opacity;
+            if layer.kind == "image": Image { width: parent.width; height: parent.height; source: layer.picture; image-fit: cover; }
+            if layer.kind == "text": Text { width: parent.width; height: parent.height; text: layer.text; color: layer.color; font-family: layer.font; font-size: layer.font-size * root.k * 1px; wrap: word-wrap; vertical-alignment: center; }
         }
     }
     Rectangle {
-        x: 261px * root.k + (canvas.width - 290px * root.k - 330px * root.k) / 2; y: canvas.height - 176px * root.k; width: 330px * root.k; height: 76px * root.k; border-radius: 12px * root.k; background: game-running ? (play-hit.has-hover ? #ffc5b4 : #ffb39d) : play-hit.has-hover && !busy ? #c7fa99 : #b8ed85;
+        x: 261px * root.k + (canvas.width - 290px * root.k - 330px * root.k) / 2; y: canvas.height - 176px * root.k; width: 330px * root.k; height: 76px * root.k; border-radius: 12px * root.k; background: game-running ? (play-hit.has-hover ? #ffc5b4 : #ffb39d) : play-hit.has-hover && !busy ? root.accent-color.brighter(80%) : root.accent-color.brighter(65%);
         drop-shadow-offset-y: 8px * root.k; drop-shadow-blur: 30px * root.k; drop-shadow-color: #004a1b80;
-        animate background { duration: 120ms; }
+        animate background { duration: 450ms; }
         Text { text: game-running ? (game-stopping ? tr.stopping-game : tr.stop-game) : busy ? tr.wait : ely-mode && ely-account == "" ? tr.setup-ely : packs.length > selected-index && !packs[selected-index].installed ? tr.install-and-play : tr.play; color: game-running ? #5b1e16 : #143d14; font-family: "Unbounded"; font-size: game-running ? 15px * root.k : 21px * root.k; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         play-hit := TouchArea { enabled: game-running ? !game-stopping : !busy; mouse-cursor: pointer; clicked => { if (root.game-running) { root.force-stop-game(); } else { root.play(); } } }
     }
-    Rectangle { x: 261px * root.k; y: canvas.height - 65px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: #d7ff9f; }
+    Rectangle { x: 261px * root.k; y: canvas.height - 65px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: root.accent-color.brighter(80%); }
     Text { x: 276px * root.k; y: canvas.height - 72px * root.k; width: canvas.width - 300px * root.k; height: 23px * root.k; text: status; color: #e1f8de; font-size: 11px * root.k; vertical-alignment: center; }
 
     settings-screen := Rectangle {
