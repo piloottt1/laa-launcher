@@ -5,7 +5,7 @@ export struct PackView { id: string, name: string, subtitle: string, description
 export struct CardLayer { kind: string, text: string, picture: image, font: string, font-size: float, color: color, x: float, y: float, w: float, h: float, opacity: float }
 export struct EditorLayerView { id: string, kind: string, text: string, picture: image, x: float, y: float, w: float, h: float, size: float, color: color, font: string, opacity: float }
 export struct EditorSceneView { id: string, versions: string }
-export struct EditorAssetView { path: string, size: string }
+export struct EditorAssetView { path: string, size: string, subtitle: string }
 export struct EditorTranslationView { key: string, ru: string, en: string }
 export struct Texts {
     packs: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
@@ -223,11 +223,12 @@ export component EditorWindow inherits Window {
             CopyButton { x: parent.width - 30px; y: 8px; clicked => { root.copy-value(root.import-path); } }
         }
         DarkButton { x: parent.width - 196px; y: 100px; width: 168px; label: "Импортировать"; clicked => { root.import-asset(); } }
-        Flickable { x: 28px; y: 162px; width: parent.width - 56px; height: parent.height - 188px; content-height: root.assets.length * 44px;
-            for asset[index] in root.assets: Rectangle { x: 0px; y: index * 44px; width: parent.width; height: 40px; background: Math.mod(index, 2) == 0 ? #1a3825 : #203c2b; border-radius: 5px;
-                Text { x: 12px; width: parent.width - 130px; text: asset.path; color: white; font-size: 12px; vertical-alignment: center; }
-                Text { x: parent.width - 112px; width: 100px; text: asset.size; color: #9bc9a3; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
-                CopyButton { x: parent.width - 134px; y: 8px; clicked => { root.copy-value(asset.path); } }
+        Flickable { x: 28px; y: 162px; width: parent.width - 56px; height: parent.height - 188px; content-height: root.assets.length * 52px;
+            for asset[index] in root.assets: Rectangle { x: 0px; y: index * 52px; width: parent.width; height: 48px; background: Math.mod(index, 2) == 0 ? #1a3825 : #203c2b; border-radius: 5px;
+                Text { x: 12px; y: asset.subtitle == "" ? 0px : 5px; width: parent.width - 155px; height: asset.subtitle == "" ? parent.height : 21px; text: asset.path; color: white; font-size: 12px; vertical-alignment: center; }
+                if asset.subtitle != "": Text { x: 12px; y: 26px; width: parent.width - 155px; height: 16px; text: asset.subtitle; color: #9bc9a3; font-size: 10px; }
+                Text { x: parent.width - 100px; width: 88px; text: asset.size; color: #9bc9a3; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                CopyButton { x: parent.width - 134px; y: 12px; clicked => { root.copy-value(asset.path); } }
             }
         }
     }

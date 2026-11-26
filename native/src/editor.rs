@@ -286,12 +286,23 @@ fn refresh_assets(ui: &EditorWindow, project: &Project) {
                     views.push(EditorAssetView {
                         path: label.into(),
                         size: format!("{} КБ", (meta.len() + 1023) / 1024).into(),
+                        subtitle: "".into(),
                     });
                 }
             }
         }
     }
     views.sort_by(|a, b| a.path.cmp(&b.path));
+    for name in ["Unbounded", "Manrope"] {
+        views.insert(
+            0,
+            EditorAssetView {
+                path: name.into(),
+                size: "".into(),
+                subtitle: "Встроенный".into(),
+            },
+        );
+    }
     ui.set_assets(ModelRc::new(VecModel::from(views)));
 }
 
