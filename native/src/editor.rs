@@ -367,6 +367,19 @@ pub fn run(root: PathBuf) -> Result<()> {
     let media_rx: Rc<RefCell<Option<mpsc::Receiver<Result<(usize, String, Vec<String>)>>>>> =
         Rc::new(RefCell::new(None));
     let ui = EditorWindow::new()?;
+    {
+        let weak = ui.as_weak();
+        ui.on_copy_value(move |value| {
+            if let Some(ui) = weak.upgrade() {
+                match arboard::Clipboard::new()
+                    .and_then(|mut clipboard| clipboard.set_text(value.to_string()))
+                {
+                    Ok(()) => ui.set_status("Скопировано".into()),
+                    Err(error) => ui.set_status(format!("Не удалось скопировать: {error}").into()),
+                }
+            }
+        });
+    }
     for font in project.borrow().profile["appearance"]["fonts"]
         .as_array()
         .into_iter()

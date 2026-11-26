@@ -31,7 +31,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"LAA-Launcher-v{version}-{PLATFORM}-{ARCH}.zip"
     files = []
-    for name in ("laa-launcher", "laa-updater"):
+    for name in ("laa-launcher", "laa-updater", "laa-pack-editor"):
         binary = target / "release" / (name + SUFFIX)
         if not binary.is_file():
             parser.error(f"missing built binary: {binary}")
