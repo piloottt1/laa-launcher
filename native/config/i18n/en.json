@@ -28,6 +28,7 @@
   "loginStartFailed": "Could not start Ely.by sign-in",
   "pineconeRunning": "Close PineconeMC before signing in",
   "pineconeSettings": "PineconeMC settings ↗",
+  "packEditor": "Pack Editor ↗",
   "noElyAccount": "No Ely.by account connected",
   "language": "LANGUAGE",
   "ready": "Ready to play",

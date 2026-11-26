@@ -3,7 +3,6 @@
     windows_subsystem = "windows"
 )]
 mod core;
-mod editor;
 mod format_v3;
 mod game_process;
 mod java_runtime;
@@ -79,6 +78,7 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         ely_switch: t("switchEly"),
         ely_connected: t("elyConnectedShort"),
         pinecone_settings: t("pineconeSettings"),
+        pack_editor: t("packEditor"),
         no_ely_account: t("noElyAccount"),
         language: t("language"),
         ready: t("ready"),
@@ -516,14 +516,6 @@ fn present_catalog(ui: &slint::Weak<AppWindow>, paths: &Paths, catalog: &Catalog
     });
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = std::env::args().collect::<Vec<_>>();
-    if let Some(index) = args.iter().position(|arg| arg == "--editor") {
-        let project = args
-            .get(index + 1)
-            .ok_or("--editor requires a project directory")?;
-        editor::run(std::path::PathBuf::from(project))?;
-        return Ok(());
-    }
     if std::env::var_os("SLINT_BACKEND").is_none() {
         std::env::set_var("SLINT_BACKEND", "winit");
     }
@@ -1278,6 +1270,58 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ),
                 }
             });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        let english = english.clone();
+        let catalog_ref = catalog.clone();
+        ui.on_open_pack_editor(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let pack = catalog_ref
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|catalog| catalog.packs.get(ui.get_selected_index() as usize))
+                .cloned();
+            let Some(pack) = pack.filter(|pack| pack.v3.is_some()) else {
+                report_error(
+                    &weak,
+                    &paths,
+                    &english,
+                    "Выбери сборку с профилем оформления".to_owned(),
+                );
+                return;
+            };
+            let archive = paths
+                .data
+                .join("profiles")
+                .join(format!("{}.laapack", pack.id));
+            let project = paths.data.join("editor-projects").join(&pack.id);
+            let filename = if cfg!(target_os = "windows") {
+                "laa-pack-editor.exe"
+            } else {
+                "laa-pack-editor"
+            };
+            let installed = paths.root.join("bin").join(filename);
+            let executable = if installed.is_file() {
+                installed
+            } else {
+                std::env::current_exe()
+                    .unwrap_or_default()
+                    .with_file_name(filename)
+            };
+            match std::process::Command::new(&executable)
+                .arg(&project)
+                .arg(&archive)
+                .spawn()
+            {
+                Ok(_) => ui.set_status(core::tr(&paths, language(&english), "ready", &[]).into()),
+                Err(error) => report_error(&weak, &paths, &english, error.to_string()),
+            }
         });
     }
     ui.on_open_discord(move || {
