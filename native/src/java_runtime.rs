@@ -34,6 +34,21 @@ fn binary(root: &Path) -> Option<PathBuf> {
     core::find_file(root, names, 9)
 }
 
+pub fn installed_path(paths: &Paths, major: u8) -> Option<PathBuf> {
+    let runtimes = paths.root.join("bin/java");
+    let data: Value =
+        serde_json::from_slice(&fs::read(runtimes.join(format!("java{major}.json"))).ok()?).ok()?;
+    let directory = data["directory"].as_str()?;
+    if !directory.starts_with(&format!("java{major}-"))
+        || directory.contains('/')
+        || directory.contains('\\')
+        || directory.contains("..")
+    {
+        return None;
+    }
+    binary(&runtimes.join(directory))
+}
+
 fn latest(config: &AppConfig, major: u8) -> Result<Release> {
     let url = config
         .java_api_url

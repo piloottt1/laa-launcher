@@ -134,6 +134,8 @@ pub struct Pack {
     #[serde(default)]
     pub splashes_en: Vec<String>,
     pub preserve: Option<PreservePolicy>,
+    #[serde(default)]
+    pub v3: Option<crate::format_v3::V3Pack>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -264,7 +266,9 @@ pub fn load_catalog(paths: &Paths, config: &AppConfig) -> Result<(Catalog, bool)
             bail!("catalogTooLarge");
         }
         let raw: Value = serde_json::from_slice(&bytes)?;
-        let catalog: Catalog = if raw["schema"] == 2 {
+        let catalog: Catalog = if raw["schema"] == 3 {
+            crate::format_v3::load(&raw, paths, config)?
+        } else if raw["schema"] == 2 {
             load_v2(&raw, config)?
         } else {
             serde_json::from_slice(&bytes)?
@@ -375,11 +379,15 @@ pub fn validate_catalog(catalog: &Catalog) -> Result<()> {
         {
             bail!("invalidPackRecord|id={}", p.id);
         }
-        let policy = p.preserve.as_ref().context("invalidPackRecord")?;
-        let mut paths = std::collections::HashSet::new();
-        for path in &policy.paths {
-            if !valid_preserve_path(path) || !paths.insert(path.to_ascii_lowercase()) {
-                bail!("invalidPackRecord|id={}", p.id);
+        if let Some(v3) = &p.v3 {
+            crate::format_v3::validate(p, v3)?;
+        } else {
+            let policy = p.preserve.as_ref().context("invalidPackRecord")?;
+            let mut paths = std::collections::HashSet::new();
+            for path in &policy.paths {
+                if !valid_preserve_path(path) || !paths.insert(path.to_ascii_lowercase()) {
+                    bail!("invalidPackRecord|id={}", p.id);
+                }
             }
         }
     }

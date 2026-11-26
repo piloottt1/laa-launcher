@@ -3,9 +3,12 @@
     windows_subsystem = "windows"
 )]
 mod core;
+mod editor;
+mod format_v3;
 mod game_process;
 mod java_runtime;
 mod self_update;
+mod template;
 mod transfer;
 mod update;
 
@@ -274,36 +277,253 @@ fn splash(pack: &Pack, english: bool) -> String {
         .cloned()
         .unwrap_or_else(|| pack.name.clone())
 }
+fn random_seed() -> i32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as i32
+}
+fn pack_accent(pack: &Pack) -> slint::Color {
+    let Some(hex) = pack.v3.as_ref().map(|info| info.accent_color.as_str()) else {
+        return slint::Color::from_rgb_u8(0, 191, 19);
+    };
+    let bytes = (1..7)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0))
+        .collect::<Vec<_>>();
+    slint::Color::from_rgb_u8(bytes[0], bytes[1], bytes[2])
+}
+fn template_values(
+    paths: &Paths,
+    pack: &Pack,
+    name: &str,
+    memory_mb: i32,
+) -> std::collections::HashMap<&'static str, String> {
+    let java = pack.java.unwrap_or(25).to_string();
+    let java_path = java_runtime::installed_path(paths, pack.java.unwrap_or(25))
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "—".into());
+    let memory = (memory_mb / 1024).to_string();
+    let server_host = pack
+        .server
+        .rsplit_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(&pack.server)
+        .to_owned();
+    let server_port = pack
+        .server
+        .rsplit_once(':')
+        .map(|(_, port)| port)
+        .unwrap_or("25565")
+        .to_owned();
+    std::collections::HashMap::from([
+        ("version", pack.version.clone()),
+        ("server", pack.server.clone()),
+        ("serverHost", server_host),
+        ("serverPort", server_port),
+        ("java", java.clone()),
+        ("javaPath", java_path.clone()),
+        ("memoryGb", memory.clone()),
+        ("memoryMb", memory_mb.to_string()),
+        ("name", name.to_owned()),
+        ("packId", pack.id.clone()),
+        ("instanceId", pack.instance_id.clone()),
+        ("config.version", pack.version.clone()),
+        ("config.server", pack.server.clone()),
+        ("config.java", java),
+        ("runtime.javaPath", java_path),
+        ("runtime.memoryGb", memory),
+    ])
+}
+fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
+    let Some(info) = &pack.v3 else {
+        ui.set_custom_card(false);
+        ui.set_has_media(false);
+        ui.set_card_layers(ModelRc::new(VecModel::from(Vec::<CardLayer>::new())));
+        return;
+    };
+    let language = if ui.get_english() { "en" } else { "ru" };
+    let strings = info
+        .translations
+        .get(language)
+        .or_else(|| info.translations.get(&info.default_language));
+    let name = strings
+        .and_then(|map| map.get(&info.name_key))
+        .map(String::as_str)
+        .unwrap_or(&pack.name);
+    let values = template_values(paths, pack, name, ui.get_memory_mb());
+    let assets = format_v3::asset_dir(paths, pack);
+    static REGISTERED_FONTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    > = std::sync::OnceLock::new();
+    let registered =
+        REGISTERED_FONTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    for font in info.appearance["fonts"].as_array().into_iter().flatten() {
+        if let Some(asset) = font["asset"]
+            .as_str()
+            .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
+        {
+            let path = assets.join(asset);
+            if registered.lock().unwrap().insert(path.clone()) {
+                if let Ok(bytes) = std::fs::read(path) {
+                    let mut collection = slint::fontique_012::shared_collection();
+                    collection.register_fonts(
+                        slint::fontique_012::fontique::Blob::new(std::sync::Arc::new(bytes)),
+                        None,
+                    );
+                }
+            }
+        }
+    }
+    let mut layers = Vec::new();
+    let mut has_media = false;
+    let scenes = info.appearance["scenes"].as_array();
+    let scene = scenes
+        .and_then(|list| {
+            list.iter().find(|scene| {
+                scene["versions"].as_array().is_some_and(|versions| {
+                    versions.iter().any(|v| v.as_str() == Some(&pack.version))
+                })
+            })
+        })
+        .or_else(|| scenes.and_then(|list| list.iter().find(|scene| scene["id"] == "home")))
+        .or_else(|| scenes.and_then(|list| list.first()));
+    for scene in scene.into_iter() {
+        for layer in scene["layers"].as_array().into_iter().flatten() {
+            let Some(rect) = layer["rect"].as_array().filter(|r| r.len() == 4) else {
+                continue;
+            };
+            let coords = rect
+                .iter()
+                .map(|v| v.as_f64().unwrap_or(0.0) as f32)
+                .collect::<Vec<_>>();
+            if coords
+                .iter()
+                .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+            {
+                continue;
+            }
+            let kind = layer["type"].as_str().unwrap_or("");
+            has_media |= matches!(kind, "gif" | "video");
+            let text = layer["textKey"]
+                .as_str()
+                .and_then(|key| strings.and_then(|t| t.get(key)))
+                .cloned()
+                .unwrap_or_default();
+            let text = strings
+                .map(|map| template::render(&text, map, &values, ui.get_random_seed() as u64))
+                .unwrap_or(text);
+            let media_asset = if matches!(kind, "gif" | "video") {
+                layer["frames"].as_array().and_then(|frames| {
+                    if frames.is_empty() {
+                        return None;
+                    }
+                    let fps = layer["fps"].as_u64().unwrap_or(10).clamp(1, 20);
+                    frames[((frame_tick * fps / 20) as usize) % frames.len()].as_str()
+                })
+            } else {
+                layer["asset"].as_str()
+            };
+            let picture = media_asset
+                .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
+                .and_then(|p| slint::Image::load_from_path(&assets.join(p)).ok())
+                .unwrap_or_default();
+            let color = layer["color"]
+                .as_str()
+                .filter(|s| s.len() == 7 && s.starts_with('#'))
+                .and_then(|s| {
+                    (1..7)
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+                        .collect::<Option<Vec<_>>>()
+                })
+                .map(|v| slint::Color::from_rgb_u8(v[0], v[1], v[2]))
+                .unwrap_or(slint::Color::from_rgb_u8(255, 255, 255));
+            layers.push((
+                layer["z"].as_i64().unwrap_or(0),
+                CardLayer {
+                    kind: (if matches!(kind, "image" | "gif" | "video") {
+                        "image"
+                    } else {
+                        "text"
+                    })
+                    .into(),
+                    text: text.into(),
+                    picture,
+                    font: layer["font"].as_str().unwrap_or("Unbounded").into(),
+                    font_size: layer["size"].as_f64().unwrap_or(42.0).clamp(8.0, 120.0) as f32,
+                    color,
+                    x: coords[0],
+                    y: coords[1],
+                    w: coords[2],
+                    h: coords[3],
+                    opacity: layer["opacity"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32,
+                },
+            ));
+        }
+    }
+    layers.sort_by_key(|entry| entry.0);
+    ui.set_card_layers(ModelRc::new(VecModel::from(
+        layers.into_iter().map(|entry| entry.1).collect::<Vec<_>>(),
+    )));
+    ui.set_has_media(has_media);
+    ui.set_custom_card(true);
+}
+fn pack_views(paths: &Paths, packs: &[Pack], english: bool) -> Vec<PackView> {
+    packs
+        .iter()
+        .map(|p| {
+            let installed = crate::core::installed_version(paths, p);
+            let name =
+                p.v3.as_ref()
+                    .and_then(|info| {
+                        info.translations
+                            .get(if english { "en" } else { "ru" })
+                            .and_then(|strings| strings.get(&info.name_key))
+                            .cloned()
+                    })
+                    .unwrap_or_else(|| p.name.clone());
+            PackView {
+                id: p.id.clone().into(),
+                name: name.into(),
+                subtitle: p.subtitle.clone().into(),
+                description: p.description.clone().into(),
+                version: p.version.clone().into(),
+                installed_version: installed.clone().unwrap_or_default().into(),
+                installed: installed.is_some(),
+            }
+        })
+        .collect()
+}
 fn present_catalog(ui: &slint::Weak<AppWindow>, paths: &Paths, catalog: &Catalog) {
     let weak = ui.clone();
+    let paths = paths.clone();
     let packs = catalog.packs.clone();
-    let versions = packs
-        .iter()
-        .map(|p| crate::core::installed_version(paths, p))
-        .collect::<Vec<_>>();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
-            let views = packs
-                .iter()
-                .zip(versions)
-                .map(|(p, version)| PackView {
-                    id: p.id.clone().into(),
-                    name: p.name.clone().into(),
-                    subtitle: p.subtitle.clone().into(),
-                    description: p.description.clone().into(),
-                    version: p.version.clone().into(),
-                    installed_version: version.clone().unwrap_or_default().into(),
-                    installed: version.is_some(),
-                })
-                .collect::<Vec<_>>();
+            let views = pack_views(&paths, &packs, ui.get_english());
             ui.set_packs(ModelRc::new(VecModel::from(views)));
-            if let Some(pack) = packs.first() {
+            if let Some(pack) = packs
+                .get(ui.get_selected_index() as usize)
+                .or_else(|| packs.first())
+            {
+                ui.set_random_seed(random_seed());
                 ui.set_splash(splash(pack, ui.get_english()).into());
+                ui.set_accent_color(pack_accent(pack));
+                update_card(&ui, &paths, pack, 0);
             }
         }
     });
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = std::env::args().collect::<Vec<_>>();
+    if let Some(index) = args.iter().position(|arg| arg == "--editor") {
+        let project = args
+            .get(index + 1)
+            .ok_or("--editor requires a project directory")?;
+        editor::run(std::path::PathBuf::from(project))?;
+        return Ok(());
+    }
     if std::env::var_os("SLINT_BACKEND").is_none() {
         std::env::set_var("SLINT_BACKEND", "winit");
     }
@@ -648,6 +868,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|c| c.packs.get(ui.get_selected_index() as usize))
                 {
                     ui.set_splash(splash(pack, ui.get_english()).into());
+                    update_card(&ui, &paths, pack, 0);
+                }
+                if let Some(catalog) = catalog_ref.lock().unwrap().as_ref() {
+                    ui.set_packs(ModelRc::new(VecModel::from(pack_views(
+                        &paths,
+                        &catalog.packs,
+                        ui.get_english(),
+                    ))));
                 }
             }
         });
@@ -655,12 +883,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = ui.as_weak();
         let catalog_ref = catalog.clone();
+        let paths = paths.clone();
         ui.on_selected(move |index| {
             if let Some(c) = catalog_ref.lock().unwrap().as_ref() {
                 if let Some(pack) = c.packs.get(index as usize) {
                     if let Some(ui) = weak.upgrade() {
                         ui.set_splash(splash(pack, ui.get_english()).into());
+                        ui.set_accent_color(pack_accent(pack));
+                        ui.set_random_seed(random_seed());
+                        update_card(&ui, &paths, pack, 0);
                     }
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let catalog_ref = catalog.clone();
+        let paths = paths.clone();
+        let tick = std::cell::Cell::new(0u64);
+        ui.on_media_tick(move || {
+            tick.set(tick.get().wrapping_add(1));
+            if let Some(ui) = weak.upgrade() {
+                if let Some(pack) = catalog_ref
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|c| c.packs.get(ui.get_selected_index() as usize))
+                {
+                    update_card(&ui, &paths, pack, tick.get());
                 }
             }
         });
