@@ -11,7 +11,7 @@ export struct Texts {
     packs: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
     not-installed: string, nickname: string, nickname-placeholder: string,
     nickname-hint: string, memory: string, account: string, offline: string,
-    ely-login: string, ely-switch: string, ely-connected: string, pinecone-settings: string, change-profile: string, profile-label: string, pack-editor: string, no-ely-account: string,
+    ely-login: string, ely-switch: string, ely-connected: string, pinecone-settings: string, accent-color-label: string, accent-auto: string, accent-hint: string, accent-invalid: string, apply-color: string, cancel: string, pack-editor: string, no-ely-account: string,
     language: string, ready: string, checking: string, preparing: string,
     launching: string, started: string, stop-game: string, stopping-game: string, nickname-error: string,
     catalog-error: string, update-error: string, ely-opened: string,
@@ -55,7 +55,7 @@ component EditorField inherits Rectangle {
     width: 174px; height: 54px; background: transparent;
     Text { x: 0px; y: 0px; text: root.label; color: #a8d7af; font-size: 10px; }
     Rectangle { x: 0px; y: 16px; width: parent.width; height: 36px; border-radius: 6px; border-width: 1px; border-color: #57715b; background: #0d1e15;
-        input := TextInput { x: 8px; y: 0px; width: parent.width - 38px; height: parent.height; text <=> root.value; color: white; font-size: 11px; edited => { root.changed(input.text); } }
+        input := TextInput { x: 8px; y: 0px; width: parent.width - 38px; height: parent.height; text <=> root.value; color: white; font-size: 11px; vertical-alignment: center; edited => { root.changed(input.text); } }
         CopyButton { x: parent.width - 29px; y: 6px; clicked => { root.copied(input.text); } }
     }
 }
@@ -132,22 +132,22 @@ export component EditorWindow inherits Window {
     callback apply-translation();
     callback copy-value(string);
     Rectangle { x: 0px; y: 0px; width: parent.width; height: 62px; background: #064415;
-        WindowMoveArea { x: 0px; y: 0px; width: parent.width - 880px; height: parent.height;
-            Text { x: 24px; y: 14px; text: "LAA Pack Editor  ·  " + root.project-name; color: white; font-family: "Unbounded"; font-size: 18px; }
+        WindowMoveArea { x: 0px; y: 0px; width: parent.width - 780px; height: parent.height;
+            Text { x: 24px; y: 14px; width: parent.width - 36px; overflow: elide; text: "LAA Pack Editor  ·  " + root.project-name; color: white; font-family: "Unbounded"; font-size: 18px; }
         }
         Text { x: parent.width - 750px; y: 6px; text: "Акцент"; color: #b8ed85; font-size: 10px; }
         Rectangle { x: parent.width - 750px; y: 23px; width: 104px; height: 28px; background: #102218; border-radius: 5px;
-            TextInput { x: 7px; width: parent.width - 37px; height: parent.height; text <=> root.accent-input; color: white; font-size: 11px; edited => { root.accent-edited(root.accent-input); } }
+            TextInput { x: 7px; width: parent.width - 37px; height: parent.height; text <=> root.accent-input; color: white; font-size: 11px; vertical-alignment: center; edited => { root.accent-edited(root.accent-input); } }
             CopyButton { x: parent.width - 27px; y: 2px; clicked => { root.copy-value(root.accent-input); } }
         }
         Text { x: parent.width - 628px; y: 6px; text: "Java"; color: #b8ed85; font-size: 10px; }
         Rectangle { x: parent.width - 628px; y: 23px; width: 62px; height: 28px; background: #102218; border-radius: 5px;
-            TextInput { x: 7px; width: parent.width - 37px; height: parent.height; text <=> root.java-input; color: white; font-size: 11px; }
+            TextInput { x: 7px; width: parent.width - 37px; height: parent.height; text <=> root.java-input; color: white; font-size: 11px; vertical-alignment: center; }
             CopyButton { x: parent.width - 27px; y: 2px; clicked => { root.copy-value(root.java-input); } }
         }
         Text { x: parent.width - 550px; y: 6px; text: "Сервер"; color: #b8ed85; font-size: 10px; }
-        Rectangle { x: parent.width - 550px; y: 23px; width: 376px; height: 28px; background: #102218; border-radius: 5px;
-            TextInput { x: 7px; width: parent.width - 37px; height: parent.height; text <=> root.server-input; color: white; font-size: 11px; }
+        Rectangle { x: parent.width - 550px; y: 23px; width: 230px; height: 28px; background: #102218; border-radius: 5px;
+            TextInput { x: 7px; width: parent.width - 37px; height: parent.height; text <=> root.server-input; color: white; font-size: 11px; vertical-alignment: center; }
             CopyButton { x: parent.width - 27px; y: 2px; clicked => { root.copy-value(root.server-input); } }
         }
         DarkButton { x: parent.width - 254px; y: 12px; width: 106px; label: "Сохранить"; clicked => { root.save-project(); } }
@@ -208,7 +208,7 @@ export component EditorWindow inherits Window {
                 width: parent.width * item.w; height: parent.height * item.h;
                 background: transparent; opacity: item.opacity;
                 if item.kind == "image" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: cover; }
-                if item.kind == "text": Text { width: parent.width; height: parent.height; text: item.text; color: item.color; font-family: item.font; font-size: item.size * 1px; wrap: word-wrap; vertical-alignment: center; }
+                if item.kind == "text": Text { width: parent.width; height: parent.height; text: item.text; color: item.color; font-family: item.font; font-size: item.size * preview.width / 730px * 1px; wrap: word-wrap; vertical-alignment: center; }
                 Rectangle { width: parent.width; height: parent.height; background: transparent; border-width: index == root.selected-layer ? 2px : 0px; border-color: #b8ed85; }
                 TouchArea { mouse-cursor: pointer; clicked => { root.select-layer(index); } }
             }
@@ -220,18 +220,18 @@ export component EditorWindow inherits Window {
         Text { x: 18px; y: 14px; text: "СВОЙСТВА СЛОЯ"; color: #b8ed85; font-size: 11px; font-weight: 800; }
         EditorField { x: 18px; y: 52px; label: "ID"; value <=> root.field-id; changed(value) => { root.field-edited(0, value); } copied(value) => { root.copy-value(value); } }
         EditorField { x: 198px; y: 52px; label: "Тип"; value <=> root.field-type; changed(value) => { root.field-edited(1, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 18px; y: 122px; label: "Ключ перевода"; value <=> root.field-key; changed(value) => { root.field-edited(2, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 198px; y: 122px; label: "Файл в assets/"; value <=> root.field-asset; changed(value) => { root.field-edited(3, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 18px; y: 192px; label: "X"; value <=> root.field-x; changed(value) => { root.field-edited(4, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 198px; y: 192px; label: "Y"; value <=> root.field-y; changed(value) => { root.field-edited(5, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 18px; y: 262px; label: "Ширина"; value <=> root.field-w; changed(value) => { root.field-edited(6, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 198px; y: 262px; label: "Высота"; value <=> root.field-h; changed(value) => { root.field-edited(7, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 18px; y: 332px; label: "Размер шрифта"; value <=> root.field-size; changed(value) => { root.field-edited(8, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 198px; y: 332px; label: "Шрифт"; value <=> root.field-font; changed(value) => { root.field-edited(9, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 18px; y: 402px; label: "Цвет"; value <=> root.field-color; changed(value) => { root.field-edited(10, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { x: 198px; y: 402px; label: "Прозрачность"; value <=> root.field-opacity; changed(value) => { root.field-edited(11, value); } copied(value) => { root.copy-value(value); } }
-        DarkButton { x: 18px; y: 485px; width: 354px; label: "Применить свойства"; clicked => { root.apply-fields(); } }
-        Text { x: 18px; y: 545px; width: 354px; text: "В переводе доступны {version}, {server}, {java}, {javaPath}, {memoryGb} и {random:splash}."; color: #9bc9a3; font-size: 11px; wrap: word-wrap; }
+        EditorField { x: 18px; y: 112px; label: "Ключ перевода"; value <=> root.field-key; changed(value) => { root.field-edited(2, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { x: 198px; y: 112px; label: "Файл в assets/"; value <=> root.field-asset; changed(value) => { root.field-edited(3, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { x: 18px; y: 172px; label: "X"; value <=> root.field-x; changed(value) => { root.field-edited(4, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { x: 198px; y: 172px; label: "Y"; value <=> root.field-y; changed(value) => { root.field-edited(5, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { x: 18px; y: 232px; label: "Ширина"; value <=> root.field-w; changed(value) => { root.field-edited(6, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { x: 198px; y: 232px; label: "Высота"; value <=> root.field-h; changed(value) => { root.field-edited(7, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { x: 18px; y: 292px; label: "Размер шрифта"; value <=> root.field-size; changed(value) => { root.field-edited(8, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { x: 198px; y: 292px; label: "Шрифт"; value <=> root.field-font; changed(value) => { root.field-edited(9, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { x: 18px; y: 352px; label: "Цвет"; value <=> root.field-color; changed(value) => { root.field-edited(10, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { x: 198px; y: 352px; label: "Прозрачность"; value <=> root.field-opacity; changed(value) => { root.field-edited(11, value); } copied(value) => { root.copy-value(value); } }
+        DarkButton { x: 18px; y: 420px; width: 354px; label: "Применить свойства"; clicked => { root.apply-fields(); } }
+        Text { x: 18px; y: 470px; width: 354px; text: "В переводе доступны {version}, {server}, {java}, {javaPath}, {memoryGb} и {random:splash}."; color: #9bc9a3; font-size: 11px; wrap: word-wrap; }
     }
     if root.editor-tab == 1: Rectangle { x: 14px; y: 126px; width: parent.width - 28px; height: parent.height - 140px; border-radius: 14px; border-width: 1px; border-color: #4a805a55; background: #102c1d;
         drop-shadow-offset-y: 10px; drop-shadow-blur: 28px; drop-shadow-color: #00190b77;
@@ -294,6 +294,7 @@ export component EditorWelcomeWindow inherits Window {
     background: #0b2115;
     default-font-family: "Manrope";
     in property <string> recent-name: "";
+    in property <string> recent-path: "";
     in property <string> status: "";
     callback open-project();
     callback import-profile();
@@ -301,7 +302,7 @@ export component EditorWelcomeWindow inherits Window {
     callback continue-project();
     Rectangle { x: 0px; y: 0px; width: parent.width; height: 70px; background: #064415;
         WindowMoveArea { x: 0px; y: 0px; width: parent.width - 125px; height: parent.height;
-            Image { x: 20px; y: 12px; width: 44px; height: 44px; source: @image-url("assets/laa-logo.png"); image-fit: cover; }
+            Image { x: 20px; y: 12px; width: 44px; height: 44px; source: @image-url("assets/laa-icon.png"); image-fit: contain; image-rendering: smooth; }
             Text { x: 78px; y: 20px; text: "LAA Pack Editor"; color: white; font-family: "Unbounded"; font-size: 20px; font-weight: 700; }
         }
         WindowControl { x: parent.width - 92px; y: 17px; kind: 0; clicked => { root.minimized = true; } }
@@ -315,10 +316,11 @@ export component EditorWelcomeWindow inherits Window {
         DarkButton { x: 30px; y: 135px; width: (parent.width - 72px) / 2; height: 50px; label: "Открыть проект"; selected-color: #315940; hover-color: #426e4c; active: true; clicked => { root.open-project(); } }
         DarkButton { x: parent.width / 2 + 6px; y: 135px; width: (parent.width - 72px) / 2; height: 50px; label: "Импортировать .laapack"; selected-color: #315940; hover-color: #426e4c; active: true; clicked => { root.import-profile(); } }
         DarkButton { x: 30px; y: 197px; width: parent.width - 60px; height: 50px; label: "Создать проект"; selected-color: #315940; hover-color: #426e4c; active: true; clicked => { root.create-project(); } }
-        if root.recent-name != "": Rectangle { x: 30px; y: 270px; width: parent.width - 60px; height: 60px; border-radius: 10px; background: #102419;
+        if root.recent-name != "": Rectangle { x: 30px; y: 270px; width: parent.width - 60px; height: 76px; border-radius: 10px; background: #102419;
             Text { x: 14px; y: 7px; text: "ПОСЛЕДНИЙ ПРОЕКТ"; color: #b8ed85; font-size: 10px; font-weight: 800; }
             Text { x: 14px; y: 26px; width: parent.width - 150px; text: root.recent-name; color: white; font-size: 12px; }
-            DarkButton { x: parent.width - 125px; y: 9px; width: 110px; label: "Открыть"; clicked => { root.continue-project(); } }
+            Text { x: 14px; y: 48px; width: parent.width - 150px; overflow: elide; text: root.recent-path; color: #9bb9a1; font-size: 10px; }
+            DarkButton { x: parent.width - 125px; y: 17px; width: 110px; label: "Открыть"; clicked => { root.continue-project(); } }
         }
         Text { x: 30px; y: parent.height - 42px; width: parent.width - 60px; text: root.status; color: #ffab9c; font-size: 11px; wrap: word-wrap; }
     }
@@ -342,7 +344,15 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-open: false;
     in-out property <bool> nickname-invalid: false;
     in property <string> splash: "";
-    in property <color> accent-color: #00bf13;
+    in property <color> accent-color: #0b7229;
+    in property <color> accent-soft-color: #b8ed85;
+    in property <bool> accent-is-default: true;
+    in property <color> pack-accent-color: #0b7229;
+    in-out property <string> accent-hex: "";
+    in-out property <string> accent-draft: "";
+    in-out property <bool> accent-modal-open: false;
+    in-out property <bool> accent-valid: true;
+    in-out property <color> accent-preview-color: #0b7229;
     in property <[CardLayer]> card-layers;
     in property <bool> custom-card: false;
     in property <bool> has-media: false;
@@ -352,7 +362,6 @@ export component AppWindow inherits Window {
     in-out property <bool> game-running: false;
     in-out property <bool> game-stopping: false;
     in property <string> ely-account: "";
-    in property <string> editor-profile-name: "";
     in-out property <bool> login-open: false;
     in property <string> login-code: "";
     in-out property <bool> login-code-copied: false;
@@ -370,7 +379,8 @@ export component AppWindow inherits Window {
     property <float> k: Math.min(1.6, Math.min(root.width / 1020px, root.height / 680px));
     property <length> detail-gap: nickname-invalid && !ely-mode ? 20px * k : 0px;
     callback play(); callback force-stop-game(); callback save-settings(string, int, bool, bool);
-    callback login-ely(); callback cancel-login(); callback open-login-url(); callback copy-login-code(); callback open-pinecone(); callback choose-editor-profile(); callback open-pack-editor(); callback open-discord();
+    callback accent-changed(string); callback accent-preview(string);
+    callback login-ely(); callback cancel-login(); callback open-login-url(); callback copy-login-code(); callback open-pinecone(); callback open-pack-editor(); callback open-discord();
     callback selected(int); callback language-changed(bool); callback memory-dragged(float);
     callback dismiss-activity();
     callback auth-mode-changed(bool);
@@ -378,7 +388,7 @@ export component AppWindow inherits Window {
     Timer { interval: 16ms; running: root.activity-open && !root.activity-error; triggered => { root.spinner-step = Math.mod(root.spinner-step + 1, 60); } }
     Timer { interval: 50ms; running: root.has-media && !root.settings-open; triggered => { root.media-tick(); } }
 
-    Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(155deg, root.accent-color.darker(65%) 0%, root.accent-color.darker(35%) 57%, root.accent-color 100%); animate background { duration: 450ms; } }
+    Rectangle { width: parent.width; height: parent.height; background: root.accent-is-default ? @linear-gradient(155deg, #005b0c 0%, #007b0b 57%, #00bf13 100%) : @linear-gradient(155deg, root.accent-color.darker(65%) 0%, root.accent-color.darker(35%) 57%, root.accent-color 100%); animate background { duration: 450ms; } }
     canvas := Rectangle {
     x: 0px;
     y: 0px;
@@ -389,12 +399,10 @@ export component AppWindow inherits Window {
     Rectangle {
         x: 0px * root.k; y: 0px * root.k; width: canvas.width; height: 78px * root.k; background: transparent;
         WindowMoveArea {
-            Rectangle { x: 18px * root.k; y: 14px * root.k; width: 51px * root.k; height: 51px * root.k; border-radius: 12px * root.k; background: #008a12;
+            Rectangle { x: 18px * root.k; y: 14px * root.k; width: 51px * root.k; height: 51px * root.k; border-radius: 12px * root.k; background: #006500;
                 drop-shadow-offset-y: 6px * root.k; drop-shadow-blur: 18px * root.k; drop-shadow-color: #00400688;
             }
-            Rectangle { x: 18px * root.k; y: 14px * root.k; width: 51px * root.k; height: 51px * root.k; border-radius: 12px * root.k; clip: true;
-                Image { width: parent.width; height: parent.height; source: @image-url("assets/laa-logo.png"); image-fit: cover; }
-            }
+            Image { x: 18px * root.k; y: 14px * root.k; width: 51px * root.k; height: 51px * root.k; source: @image-url("assets/laa-icon.png"); image-fit: contain; image-rendering: smooth; }
             Text { x: 82px * root.k; y: 26px * root.k; text: "LAA Launcher"; color: white; font-family: "Unbounded"; font-weight: 700; font-size: 21px * root.k; letter-spacing: -0.8px * root.k; }
         }
         DarkButton { zoom: root.k; x: parent.width - 252px * root.k; y: 21px * root.k; width: 100px * root.k; height: 36px * root.k; idle-color: root.accent-color.darker(65%); hover-color: root.accent-color.darker(40%); label: tr.settings; clicked => { root.settings-open = true; } }
@@ -409,13 +417,13 @@ export component AppWindow inherits Window {
         for item[index] in packs: Rectangle {
             x: 0px * root.k; y: index * 88px * root.k; width: 220px * root.k; height: 76px * root.k; border-radius: 13px * root.k;
             border-width: selected-index == index ? 2px * root.k : 1px * root.k;
-            border-color: selected-index == index ? root.accent-color.brighter(45%) : root.accent-color.darker(30%);
+            border-color: selected-index == index ? root.accent-soft-color : root.accent-color.darker(30%);
             background: item-hit.has-hover ? #185a27 : selected-index == index ? #063e15 : #004312;
             animate background { duration: 120ms; }
             drop-shadow-offset-y: selected-index == index ? 7px * root.k : 0px;
             drop-shadow-blur: selected-index == index ? 20px * root.k : 0px;
             drop-shadow-color: selected-index == index ? #00350f50 : transparent;
-            Rectangle { x: 14px * root.k; y: 18px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: root.accent-color.brighter(75%); }
+            Rectangle { x: 14px * root.k; y: 18px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: root.accent-soft-color; }
             Text { x: 32px * root.k; y: 12px * root.k; width: 175px * root.k; text: item.name; color: white; font-size: 12px * root.k; font-weight: 800; }
             Text { x: 32px * root.k; y: 45px * root.k; width: 175px * root.k; text: item.installed ? item.installed-version : tr.not-installed; color: #afd5ab; font-size: 10px * root.k; }
             item-hit := TouchArea { mouse-cursor: pointer; clicked => { root.selected-index = index; root.selected(index); } }
@@ -428,7 +436,7 @@ export component AppWindow inherits Window {
     }
     Rectangle {
         x: 261px * root.k; y: 118px * root.k; width: canvas.width - 290px * root.k; height: canvas.height - 320px * root.k;
-        border-radius: 21px * root.k; clip: true; background: @linear-gradient(140deg, root.accent-color.darker(60%) 0%, root.accent-color.darker(25%) 100%);
+        border-radius: 21px * root.k; clip: true; background: root.accent-is-default ? @linear-gradient(140deg, #064b14 0%, #008115 100%) : @linear-gradient(140deg, root.accent-color.darker(60%) 0%, root.accent-color.darker(25%) 100%);
         animate background { duration: 450ms; }
         border-width: 1px * root.k; border-color: #c8ffd21f;
         drop-shadow-offset-y: 24px * root.k;
@@ -454,13 +462,13 @@ export component AppWindow inherits Window {
         }
     }
     Rectangle {
-        x: 261px * root.k + (canvas.width - 290px * root.k - 330px * root.k) / 2; y: canvas.height - 176px * root.k; width: 330px * root.k; height: 76px * root.k; border-radius: 12px * root.k; background: game-running ? (play-hit.has-hover ? #ffc5b4 : #ffb39d) : play-hit.has-hover && !busy ? root.accent-color.brighter(80%) : root.accent-color.brighter(65%);
+        x: 261px * root.k + (canvas.width - 290px * root.k - 330px * root.k) / 2; y: canvas.height - 176px * root.k; width: 330px * root.k; height: 76px * root.k; border-radius: 12px * root.k; background: game-running ? (play-hit.has-hover ? #ffc5b4 : #ffb39d) : play-hit.has-hover && !busy ? root.accent-soft-color.brighter(10%) : root.accent-soft-color;
         drop-shadow-offset-y: 8px * root.k; drop-shadow-blur: 30px * root.k; drop-shadow-color: #004a1b80;
         animate background { duration: 450ms; }
         Text { text: game-running ? (game-stopping ? tr.stopping-game : tr.stop-game) : busy ? tr.wait : ely-mode && ely-account == "" ? tr.setup-ely : packs.length > selected-index && !packs[selected-index].installed ? tr.install-and-play : tr.play; color: game-running ? #5b1e16 : #143d14; font-family: "Unbounded"; font-size: game-running ? 15px * root.k : 21px * root.k; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         play-hit := TouchArea { enabled: game-running ? !game-stopping : !busy; mouse-cursor: pointer; clicked => { if (root.game-running) { root.force-stop-game(); } else { root.play(); } } }
     }
-    Rectangle { x: 261px * root.k; y: canvas.height - 65px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: root.accent-color.brighter(80%); }
+    Rectangle { x: 261px * root.k; y: canvas.height - 65px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: root.accent-soft-color; }
     Text { x: 276px * root.k; y: canvas.height - 72px * root.k; width: canvas.width - 300px * root.k; height: 23px * root.k; text: status; color: #e1f8de; font-size: 11px * root.k; vertical-alignment: center; }
 
     settings-screen := Rectangle {
@@ -522,9 +530,14 @@ export component AppWindow inherits Window {
                 DarkButton { zoom: root.k; x: 282px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: #4a705433; text-color: english ? white : #9fbea4; label: "English"; active: english; clicked => { root.english = true; root.language-changed(true); } }
             }
             DarkButton { zoom: root.k; x: 0px * root.k; y: 337px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; selected-color: #294632; hover-color: #31573c; outlined: true; label: tr.pinecone-settings; active: true; clicked => { root.open-pinecone(); } }
-            DarkButton { zoom: root.k; x: 0px * root.k; y: 389px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; selected-color: #294632; hover-color: #31573c; outlined: true; label: tr.change-profile; active: true; clicked => { root.choose-editor-profile(); } }
+            Rectangle { x: 0px; y: 389px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; border-radius: 9px * root.k; border-width: 1px * root.k; border-color: #78a47b; background: accent-picker-hit.has-hover ? #31573c : #294632;
+                animate background { duration: 120ms; }
+                Text { x: 16px * root.k; text: tr.accent-color-label; color: white; font-size: 12px * root.k; font-weight: 800; vertical-alignment: center; }
+                Rectangle { x: parent.width - 145px * root.k; y: 9px * root.k; width: 24px * root.k; height: 24px * root.k; border-radius: 7px * root.k; background: root.accent-color; border-width: 1px * root.k; border-color: #d9f8d288; }
+                Text { x: parent.width - 110px * root.k; width: 90px * root.k; text: root.accent-hex == "" ? tr.accent-auto : root.accent-hex; color: #cde8ce; font-size: 11px * root.k; vertical-alignment: center; }
+                accent-picker-hit := TouchArea { mouse-cursor: pointer; clicked => { root.accent-draft = root.accent-hex; root.accent-preview-color = root.accent-color; root.accent-modal-open = true; } }
+            }
             DarkButton { zoom: root.k; x: 0px * root.k; y: 441px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; selected-color: #294632; hover-color: #31573c; outlined: true; label: tr.pack-editor; active: true; clicked => { root.open-pack-editor(); } }
-            Text { x: 0px * root.k; y: 490px * root.k + root.detail-gap; width: 560px * root.k; text: root.editor-profile-name == "" ? "" : tr.profile-label + ": " + root.editor-profile-name; color: #9bb9a1; font-size: 10px * root.k; }
         }
     }
     states [
@@ -536,6 +549,35 @@ export component AppWindow inherits Window {
             settings-screen.y: -canvas.height;
         }
     ]
+    if accent-modal-open: Rectangle {
+        x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #001c0bc0;
+        TouchArea { width: parent.width; height: parent.height; }
+        Rectangle {
+            x: (parent.width - 420px * root.k) / 2; y: (parent.height - 390px * root.k) / 2;
+            width: 420px * root.k; height: 390px * root.k; border-radius: 17px * root.k;
+            border-width: 1px * root.k; border-color: #78a47b; background: #193222;
+            drop-shadow-offset-y: 22px * root.k; drop-shadow-blur: 70px * root.k; drop-shadow-color: #001405a0;
+            Text { x: 24px * root.k; y: 22px * root.k; text: tr.accent-color-label; color: white; font-family: "Unbounded"; font-size: 18px * root.k; font-weight: 600; }
+            Text { x: 24px * root.k; y: 62px * root.k; width: parent.width - 48px * root.k; text: tr.accent-hint; color: #a8c9aa; font-size: 11px * root.k; wrap: word-wrap; }
+            Rectangle { x: 24px * root.k; y: 106px * root.k; width: parent.width - 48px * root.k; height: 60px * root.k; border-radius: 12px * root.k; background: root.accent-preview-color;
+                animate background { duration: 200ms; }
+                Text { x: 16px * root.k; text: root.accent-draft == "" ? tr.accent-auto : root.accent-draft; color: white; font-size: 12px * root.k; font-weight: 800; vertical-alignment: center; }
+            }
+            for preset[index] in ["#0B7229", "#236A9A", "#694A90", "#9A6B25", "#95435E"]: Rectangle {
+                x: (24px + index * 53px) * root.k; y: 184px * root.k; width: 40px * root.k; height: 40px * root.k; border-radius: 20px * root.k;
+                background: index == 0 ? #0b7229 : index == 1 ? #236a9a : index == 2 ? #694a90 : index == 3 ? #9a6b25 : #95435e;
+                border-width: root.accent-draft == preset ? 3px * root.k : 1px * root.k; border-color: root.accent-draft == preset ? white : #b2d5b277;
+                TouchArea { mouse-cursor: pointer; clicked => { root.accent-draft = preset; root.accent-preview(preset); } }
+            }
+            DarkButton { zoom: root.k; x: 302px * root.k; y: 184px * root.k; width: 94px * root.k; height: 40px * root.k; label: tr.accent-auto; active: root.accent-draft == ""; selected-color: #3b5b44; clicked => { root.accent-draft = ""; root.accent-preview(""); } }
+            Rectangle { x: 24px * root.k; y: 244px * root.k; width: parent.width - 48px * root.k; height: 42px * root.k; border-radius: 8px * root.k; border-width: 1px * root.k; border-color: root.accent-valid ? #698d70 : #ff8b78; background: #0d1e15;
+                color-input := TextInput { x: 13px * root.k; width: parent.width - 26px * root.k; height: parent.height; text <=> root.accent-draft; color: white; font-size: 13px * root.k; vertical-alignment: center; edited => { root.accent-preview(color-input.text); } }
+            }
+            if !root.accent-valid: Text { x: 24px * root.k; y: 291px * root.k; text: tr.accent-invalid; color: #ff9c87; font-size: 11px * root.k; }
+            DarkButton { zoom: root.k; x: 24px * root.k; y: 327px * root.k; width: 178px * root.k; height: 40px * root.k; idle-color: #294632; hover-color: #31573c; label: tr.cancel; clicked => { root.accent-modal-open = false; } }
+            DarkButton { zoom: root.k; x: 218px * root.k; y: 327px * root.k; width: 178px * root.k; height: 40px * root.k; idle-color: #b8ed85; hover-color: #c8f5a1; text-color: #174117; label: tr.apply-color; clicked => { if (root.accent-valid) { root.accent-changed(root.accent-draft); } } }
+        }
+    }
     if activity-open: Rectangle {
         x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #001c0bb0;
         TouchArea { width: parent.width; height: parent.height; }

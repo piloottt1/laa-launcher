@@ -2,8 +2,8 @@
     all(target_os = "windows", not(debug_assertions)),
     windows_subsystem = "windows"
 )]
+mod accent;
 mod core;
-mod editor_profile;
 mod format_v3;
 mod game_process;
 mod java_runtime;
@@ -79,8 +79,12 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         ely_switch: t("switchEly"),
         ely_connected: t("elyConnectedShort"),
         pinecone_settings: t("pineconeSettings"),
-        change_profile: t("changeProfile"),
-        profile_label: t("profileLabel"),
+        accent_color_label: t("accentColor"),
+        accent_auto: t("accentAuto"),
+        accent_hint: t("accentHint"),
+        accent_invalid: t("accentInvalid"),
+        apply_color: t("applyColor"),
+        cancel: t("cancel"),
         pack_editor: t("packEditor"),
         no_ely_account: t("noElyAccount"),
         language: t("language"),
@@ -286,15 +290,19 @@ fn random_seed() -> i32 {
         .unwrap_or_default()
         .as_nanos() as i32
 }
-fn pack_accent(pack: &Pack) -> slint::Color {
-    let Some(hex) = pack.v3.as_ref().map(|info| info.accent_color.as_str()) else {
-        return slint::Color::from_rgb_u8(0, 191, 19);
-    };
-    let bytes = (1..7)
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0))
-        .collect::<Vec<_>>();
-    slint::Color::from_rgb_u8(bytes[0], bytes[1], bytes[2])
+fn apply_accent(ui: &AppWindow, paths: &Paths, pack: &Pack) {
+    let choice = accent::choice(paths, pack);
+    let default_green = choice.is_empty()
+        && pack
+            .v3
+            .as_ref()
+            .is_some_and(|info| info.accent_color.eq_ignore_ascii_case("#00bf13"));
+    let color = accent::color(pack, &choice);
+    ui.set_accent_hex(choice.clone().into());
+    ui.set_pack_accent_color(accent::color(pack, ""));
+    ui.set_accent_color(color);
+    ui.set_accent_is_default(default_green);
+    ui.set_accent_soft_color(accent::soft_color(color, default_green));
 }
 fn template_values(
     paths: &Paths,
@@ -512,8 +520,7 @@ fn present_catalog(ui: &slint::Weak<AppWindow>, paths: &Paths, catalog: &Catalog
             {
                 ui.set_random_seed(random_seed());
                 ui.set_splash(splash(pack, ui.get_english()).into());
-                ui.set_accent_color(pack_accent(pack));
-                ui.set_editor_profile_name(editor_profile::current(&paths, pack).label.into());
+                apply_accent(&ui, &paths, pack);
                 update_card(&ui, &paths, pack, 0);
             }
         }
@@ -885,11 +892,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(pack) = c.packs.get(index as usize) {
                     if let Some(ui) = weak.upgrade() {
                         ui.set_splash(splash(pack, ui.get_english()).into());
-                        ui.set_accent_color(pack_accent(pack));
+                        apply_accent(&ui, &paths, pack);
                         ui.set_random_seed(random_seed());
-                        ui.set_editor_profile_name(
-                            editor_profile::current(&paths, pack).label.into(),
-                        );
                         update_card(&ui, &paths, pack, 0);
                     }
                 }
@@ -1284,7 +1288,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let paths = paths.clone();
         let english = english.clone();
         let catalog_ref = catalog.clone();
-        ui.on_choose_editor_profile(move || {
+        ui.on_accent_changed(move |choice| {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
@@ -1294,19 +1298,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .as_ref()
                 .and_then(|catalog| catalog.packs.get(ui.get_selected_index() as usize))
                 .cloned();
-            let Some(pack) = pack.filter(|pack| pack.v3.is_some()) else {
-                report_error(
+            let Some(pack) = pack else {
+                return;
+            };
+            match accent::save(&paths, &pack, &choice) {
+                Ok(()) => {
+                    apply_accent(&ui, &paths, &pack);
+                    ui.set_accent_modal_open(false);
+                }
+                Err(error) => report_error(
                     &weak,
                     &paths,
                     &english,
-                    "Выбери сборку с профилем оформления".to_owned(),
-                );
-                return;
-            };
-            match editor_profile::choose(&paths, &pack) {
-                Ok(Some(choice)) => ui.set_editor_profile_name(choice.label.into()),
-                Ok(None) => {}
-                Err(error) => report_error(&weak, &paths, &english, error.to_string()),
+                    core::error_message(&paths, language(&english), &error),
+                ),
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_accent_preview(move |hex| {
+            if let Some(ui) = weak.upgrade() {
+                let color = if hex.is_empty() {
+                    Some(ui.get_pack_accent_color())
+                } else {
+                    accent::parse(&hex)
+                };
+                ui.set_accent_valid(color.is_some());
+                if let Some(color) = color {
+                    ui.set_accent_preview_color(color);
+                }
             }
         });
     }
@@ -1314,27 +1335,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = ui.as_weak();
         let paths = paths.clone();
         let english = english.clone();
-        let catalog_ref = catalog.clone();
         ui.on_open_pack_editor(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            let pack = catalog_ref
-                .lock()
-                .unwrap()
-                .as_ref()
-                .and_then(|catalog| catalog.packs.get(ui.get_selected_index() as usize))
-                .cloned();
-            let Some(pack) = pack.filter(|pack| pack.v3.is_some()) else {
-                report_error(
-                    &weak,
-                    &paths,
-                    &english,
-                    "Выбери сборку с профилем оформления".to_owned(),
-                );
-                return;
-            };
-            let choice = editor_profile::current(&paths, &pack);
             let filename = if cfg!(target_os = "windows") {
                 "laa-pack-editor.exe"
             } else {
@@ -1348,11 +1352,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_default()
                     .with_file_name(filename)
             };
-            match std::process::Command::new(&executable)
-                .arg(&choice.project)
-                .args(choice.archive.as_ref())
-                .spawn()
-            {
+            match std::process::Command::new(&executable).spawn() {
                 Ok(_) => ui.set_status(core::tr(&paths, language(&english), "ready", &[]).into()),
                 Err(error) => report_error(&weak, &paths, &english, error.to_string()),
             }

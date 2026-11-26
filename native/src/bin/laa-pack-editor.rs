@@ -241,6 +241,7 @@ fn welcome() -> Result<Option<PathBuf>> {
         .map(PathBuf::from)
         .filter(|path| path.join("profile.json").is_file());
     if let Some(path) = &recent {
+        ui.set_recent_path(path.to_string_lossy().to_string().into());
         ui.set_recent_name(
             path.file_name()
                 .and_then(|s| s.to_str())
