@@ -1,26 +1,51 @@
 # LAA Launcher
 
-Портативный лаунчер сборок Minecraft на Electron и PineconeMC. Поддерживает вход по нику и Ely.by, выбор памяти, автоматическое обновление лаунчера и установленных сборок. Java 8, Java 25 и изменённый PineconeMC входят в выпуск. Публичный каталог сборок: [LAA Packs](https://github.com/piloottt1/laa-packs). Исходники PineconeMC для входа через Ely.by: [LAA Pinecone Backend](https://github.com/piloottt1/laa-pinecone).
+Портативный лаунчер для Minecraft-сборок LAA. Выбираешь сборку, входишь по нику или через Ely.by и запускаешь игру. Лаунчер сам скачивает нужную Java, проверяет файлы сборки и устанавливает обновления.
+
+**Нативный интерфейс на Rust и Slint** сохраняет зелёный стиль LAA Launcher и работает без встроенного браузера. Minecraft запускает [наш форк PineconeMC](https://github.com/piloottt1/laa-pinecone).
+
+## Что умеет
+
+- Показывает несколько сборок из публичного каталога [LAA Packs](https://github.com/piloottt1/laa-packs).
+- Устанавливает и обновляет сборки с проверкой размера и SHA-256 скачанных архивов.
+- При обновлении сохраняет изменённые игроком файлы и дополнительные моды, создаёт резервную копию и отчёт о конфликтах.
+- Поддерживает вход по нику и Ely.by, выбор памяти, языка и акцентного цвета для каждой сборки.
+- Включает отдельный редактор оформления: слои, изображения, GIF, видео, шрифты, переводы и случайные надписи.
+- Обновляет сам лаунчер отдельно от сборок и не заменяет папку `data` с пользовательскими данными.
+
+## Скачать
+
+Готовые архивы публикуются в [релизах LAA Packs](https://github.com/piloottt1/laa-packs/releases). Распакуй архив лаунчера в отдельную папку и запусти `laa-launcher.exe`. Сборки Minecraft скачиваются при первом запуске.
+
+Сейчас выпуск для Windows x64 проверен локально. Код для Linux и macOS собирается в CI; готовые архивы для этих систем появятся после проверки PineconeMC и запуска игры на каждой платформе.
+
+## Репозиторий
+
+| Путь | Содержимое |
+| --- | --- |
+| [`native/`](native/) | Актуальный лаунчер, редактор сборок и помощник обновления на Rust и Slint. |
+| [`native/docs/pack-format-v3.md`](native/docs/pack-format-v3.md) | Формат каталога, профиля оформления и обновлений сборок. |
+| [`old/`](old/) | Предыдущий веб-интерфейс на Electron и React. Он оставлен для истории и сравнения дизайна. |
+
+Каталог сборок, переводы и файлы для скачивания находятся в отдельном репозитории [laa-packs](https://github.com/piloottt1/laa-packs). Код PineconeMC поддерживается в [laa-pinecone](https://github.com/piloottt1/laa-pinecone).
 
 ## Разработка
 
-Для сборки нужны Windows и Node.js 24. Скопируйте portable-сборку [LAA Pinecone Backend](https://github.com/piloottt1/laa-pinecone) в `vendor/pinecone`, Temurin JRE 8 в `vendor/java8`, Temurin JRE 25.0.5.1+2 или новее в `vendor/java25`. Эта версия Java 25 содержит исправление [CVE-2026-114938](https://adoptium.net/news/2026/11/temurin-november-2026-cspu-java4shell/). Затем:
+Установи стабильный Rust и запусти из корня репозитория:
 
-```powershell
-npm ci
-npm run build
+```sh
+cargo test --manifest-path native/Cargo.toml --locked
+cargo build --manifest-path native/Cargo.toml --locked
 ```
 
-Готовая папка находится в `release/win-unpacked`. Архивы игр не входят в лаунчер. При первом запуске сборка скачивается из GitHub Releases по адресу из `catalog.json`, сверяется SHA-256 и распаковывается в `data/instances`.
+Для портативного архива нужен PineconeMC для целевой системы в `vendor/pinecone`:
 
-## Публикация
+```sh
+python native/scripts/package.py --vendor-root vendor --output release
+```
 
-Исходники лаунчера хранятся в приватном репозитории. ZIP лаунчера и ZIP каждой сборки загружаются в отдельные Releases публичного репозитория `laa-packs`. В `laa-packs/catalog.json` у каждой сборки укажите `java: 8` или `java: 25`, версии, ссылки, размеры и SHA-256 файлов. Новые сборки добавляются с уникальными `id` и `instanceId`. Архив сборки содержит `mmc-pack.json` и `instance.cfg` в корне.
+Java и игровые данные в исходники и архив лаунчера не входят. Java скачивается при первом запуске в `bin/java`, а сборки и настройки хранятся в `data`. Подробности о сборке, каталоге и редакторе — в [документации нативной версии](native/README.md).
 
-Лаунчер проверяет каталог при старте. Обновление лаунчера сохраняет папку `data`. Обновление сборки распаковывает новый архив, сохраняет предыдущую копию в `data/backups`, переносит сохранения, карты, `options*.txt` и изменённые пользователем файлы в `.minecraft/config`. Конфиги, не изменённые игроком, обновляются из новой версии сборки. При отсутствии предыдущего архива все конфиги сохраняются.
+## Лицензия
 
-Перед публикацией архива сборки удалите личные сохранения, карты, скриншоты и данные входа.
-
-PineconeMC: <https://github.com/ElyPrismLauncher/Launcher>  
-Изменённый PineconeMC: <https://github.com/piloottt1/laa-pinecone>
-Temurin JRE: <https://adoptium.net/>
+Исходники LAA Launcher распространяются по [GPL-3.0-only](LICENSE). У встроенных шрифтов есть собственные лицензии в [`native/third-party/fonts/`](native/third-party/fonts/). Minecraft, GT New Horizons, Java и PineconeMC распространяются отдельно на условиях своих правообладателей.
