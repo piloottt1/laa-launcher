@@ -2281,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "laa-launcher-native"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2289,7 +2289,6 @@ dependencies = [
  "flate2",
  "md5",
  "raw-window-handle",
- "rfd",
  "semver",
  "serde",
  "serde_json",
@@ -2301,6 +2300,25 @@ dependencies = [
  "tempfile",
  "ureq",
  "url",
+ "uuid",
+ "winresource",
+ "zip",
+]
+
+[[package]]
+name = "laa-pack-editor"
+version = "0.3.5"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "raw-window-handle",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2",
+ "slint",
+ "slint-build",
+ "tempfile",
  "uuid",
  "winresource",
  "zip",

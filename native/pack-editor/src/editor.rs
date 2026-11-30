@@ -1,4 +1,6 @@
+use crate::logo;
 use crate::template;
+use crate::theme;
 use crate::{
     EditorAssetView, EditorLayerView, EditorSceneView, EditorTranslationView, EditorWindow,
 };
@@ -102,7 +104,7 @@ impl Project {
     }
 }
 
-fn parse_color(s: &str) -> slint::Color {
+pub(crate) fn parse_color(s: &str) -> slint::Color {
     if s.len() == 7 && s.starts_with('#') {
         if let Some(bytes) = (1..7)
             .step_by(2)
@@ -410,7 +412,15 @@ pub fn run(root: PathBuf) -> Result<()> {
     let media_rx: Rc<RefCell<Option<mpsc::Receiver<Result<(usize, String, Vec<String>)>>>>> =
         Rc::new(RefCell::new(None));
     let ui = EditorWindow::new()?;
-    ui.set_status(format!("Проект: {}", project.borrow().root.display()).into());
+    if let Some(data) = theme::data_dir() {
+        ui.global::<crate::I18n>()
+            .on_translate(crate::i18n::translator(&data));
+    }
+    ui.set_status(
+        crate::i18n::message("project_status")
+            .replace("{path}", &project.borrow().root.display().to_string())
+            .into(),
+    );
     {
         let weak = ui.as_weak();
         ui.on_copy_value(move |value| {
@@ -418,8 +428,12 @@ pub fn run(root: PathBuf) -> Result<()> {
                 match arboard::Clipboard::new()
                     .and_then(|mut clipboard| clipboard.set_text(value.to_string()))
                 {
-                    Ok(()) => ui.set_status("Скопировано".into()),
-                    Err(error) => ui.set_status(format!("Не удалось скопировать: {error}").into()),
+                    Ok(()) => ui.set_status(crate::i18n::message("copied").into()),
+                    Err(error) => ui.set_status(
+                        crate::i18n::message("copy_failed")
+                            .replace("{error}", &error.to_string())
+                            .into(),
+                    ),
                 }
             }
         });
@@ -459,6 +473,24 @@ pub fn run(root: PathBuf) -> Result<()> {
             .as_str()
             .unwrap_or("#00bf13"),
     ));
+    let launcher_theme = theme::data_dir()
+        .map(|data| theme::load(&data))
+        .unwrap_or_default();
+    let editor_color = if launcher_theme.ignore_pack_color {
+        parse_color(&launcher_theme.accent_color)
+    } else {
+        let pack_color = ui.get_preview_accent();
+        if pack_color == slint::Color::from_rgb_u8(0, 191, 19) {
+            slint::Color::from_rgb_u8(11, 114, 41)
+        } else {
+            pack_color
+        }
+    };
+    ui.set_theme_accent(editor_color);
+    ui.set_themed_icon(logo::icon(
+        editor_color,
+        editor_color == slint::Color::from_rgb_u8(11, 114, 41),
+    ));
     ui.set_java_input(project.borrow().profile["java"].to_string().into());
     ui.set_server_input(
         project.borrow().profile["server"]
@@ -494,7 +526,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                     .push(json!({"id":id,"versions":[],"layers":[]}));
                 project.active_scene = project.scenes().len() - 1;
                 refresh(&ui, &project, -1, &draft);
-                ui.set_status("Карточка добавлена".into());
+                ui.set_status(crate::i18n::message("card_added").into());
             }
         });
     }
@@ -515,7 +547,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                 let index = project.active_scene;
                 project.scenes_mut()[index]["versions"] = json!(versions);
                 refresh(&ui, &project, ui.get_selected_layer(), &draft);
-                ui.set_status("Версии карточки обновлены".into());
+                ui.set_status(crate::i18n::message("versions_updated").into());
             }
         });
     }
@@ -546,7 +578,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                     .position(|k| k == &key)
                     .unwrap_or(0);
                 refresh_translations(&ui, &project, selected as i32);
-                ui.set_status("Ключ добавлен".into());
+                ui.set_status(crate::i18n::message("key_added").into());
             }
         });
     }
@@ -567,7 +599,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                             .any(|layer| layer["textKey"] == key.as_str())
                     }) || project.profile["nameKey"] == key.as_str();
                     if used {
-                        ui.set_status("Ключ используется в профиле".into());
+                        ui.set_status(crate::i18n::message("key_in_use").into());
                         return;
                     }
                     project.ru.as_object_mut().unwrap().remove(key);
@@ -593,11 +625,11 @@ pub fn run(root: PathBuf) -> Result<()> {
                     || key.contains('}')
                     || key.chars().any(char::is_whitespace)
                 {
-                    ui.set_status("Неверный ключ перевода".into());
+                    ui.set_status(crate::i18n::message("invalid_key").into());
                     return;
                 }
                 if old.as_deref() != Some(&key) && project.ru.get(&key).is_some() {
-                    ui.set_status("Ключ уже существует".into());
+                    ui.set_status(crate::i18n::message("key_exists").into());
                     return;
                 }
                 if let Some(old) = &old {
@@ -622,12 +654,13 @@ pub fn run(root: PathBuf) -> Result<()> {
                     .unwrap_or(0);
                 refresh_translations(&ui, &project, selected as i32);
                 refresh(&ui, &project, ui.get_selected_layer(), &draft);
-                ui.set_status("Перевод обновлён".into());
+                ui.set_status(crate::i18n::message("translation_updated").into());
             }
         });
     }
     {
         let weak = ui.as_weak();
+        let follow_pack_color = !launcher_theme.ignore_pack_color;
         ui.on_accent_edited(move |value| {
             if value.len() == 7
                 && value.starts_with('#')
@@ -635,6 +668,19 @@ pub fn run(root: PathBuf) -> Result<()> {
             {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_preview_accent(parse_color(&value));
+                    if follow_pack_color {
+                        let pack_color = ui.get_preview_accent();
+                        let color = if pack_color == slint::Color::from_rgb_u8(0, 191, 19) {
+                            slint::Color::from_rgb_u8(11, 114, 41)
+                        } else {
+                            pack_color
+                        };
+                        ui.set_theme_accent(color);
+                        ui.set_themed_icon(logo::icon(
+                            color,
+                            color == slint::Color::from_rgb_u8(11, 114, 41),
+                        ));
+                    }
                 }
             }
         });
@@ -672,7 +718,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                 match result {
                     Ok(()) => {
                         refresh(&ui, &project.borrow(), selected, &draft);
-                        ui.set_status("Слой обновлён".into());
+                        ui.set_status(crate::i18n::message("layer_updated").into());
                     }
                     Err(error) => ui.set_status(error.to_string().into()),
                 }
@@ -696,7 +742,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                 project.layers_mut().push(layer);
                 let index = project.layers().len() as i32 - 1;
                 refresh(&ui, &project, index, &draft);
-                ui.set_status("Слой добавлен".into());
+                ui.set_status(crate::i18n::message("layer_added").into());
             }
         });
     }
@@ -720,7 +766,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                     index.min(project.layers().len() as i32 - 1),
                     &draft,
                 );
-                ui.set_status("Слой удалён".into());
+                ui.set_status(crate::i18n::message("layer_deleted").into());
             }
         });
     }
@@ -786,7 +832,7 @@ pub fn run(root: PathBuf) -> Result<()> {
             if let Some(ui) = weak.upgrade() {
                 let source = PathBuf::from(ui.get_import_path().as_str());
                 let Some(name) = source.file_name() else {
-                    ui.set_status("Укажи путь к файлу".into());
+                    ui.set_status(crate::i18n::message("missing_file_path").into());
                     return;
                 };
                 let ext = source
@@ -797,11 +843,11 @@ pub fn run(root: PathBuf) -> Result<()> {
                 let selected = ui.get_selected_layer() as usize;
                 if matches!(ext.as_str(), "gif" | "mp4" | "webm" | "mov" | "mkv") {
                     if !source.is_file() || selected >= project.borrow().layers().len() {
-                        ui.set_status("Выбери слой и файл GIF/видео".into());
+                        ui.set_status(crate::i18n::message("select_media_layer").into());
                         return;
                     }
                     if media_rx.borrow().is_some() {
-                        ui.set_status("Импорт уже выполняется".into());
+                        ui.set_status(crate::i18n::message("import_running").into());
                         return;
                     }
                     let media_id = format!(
@@ -814,7 +860,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                     let output_dir = project.borrow().root.join("assets/media").join(&media_id);
                     let (tx, rx) = mpsc::channel();
                     *media_rx.borrow_mut() = Some(rx);
-                    ui.set_status("Подготавливаю кадры…".into());
+                    ui.set_status(crate::i18n::message("preparing_frames").into());
                     std::thread::spawn(move || {
                         let result = (|| -> Result<(usize, String, Vec<String>)> {
                             fs::create_dir_all(&output_dir)?;
@@ -941,7 +987,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                                 layer["frames"] = json!(frames);
                             }
                             refresh(&ui, &project.borrow(), selected as i32, &draft);
-                            ui.set_status("Кадры импортированы".into());
+                            ui.set_status(crate::i18n::message("frames_imported").into());
                         }
                         Err(error) => ui.set_status(error.to_string().into()),
                     }

@@ -7,8 +7,13 @@ mod core;
 mod format_v3;
 mod game_process;
 mod java_runtime;
+#[path = "../shared/logo.rs"]
+mod logo;
 mod self_update;
+#[path = "../shared/template.rs"]
 mod template;
+#[path = "../shared/theme.rs"]
+mod theme;
 mod transfer;
 mod update;
 
@@ -80,9 +85,9 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         ely_connected: t("elyConnectedShort"),
         pinecone_settings: t("pineconeSettings"),
         accent_color_label: t("accentColor"),
-        accent_auto: t("accentAuto"),
         accent_hint: t("accentHint"),
         accent_invalid: t("accentInvalid"),
+        accent_override: t("accentOverride"),
         apply_color: t("applyColor"),
         cancel: t("cancel"),
         pack_editor: t("packEditor"),
@@ -291,18 +296,17 @@ fn random_seed() -> i32 {
         .as_nanos() as i32
 }
 fn apply_accent(ui: &AppWindow, paths: &Paths, pack: &Pack) {
+    let theme = theme::load(&paths.data);
     let choice = accent::choice(paths, pack);
-    let default_green = choice.is_empty()
-        && pack
-            .v3
-            .as_ref()
-            .is_some_and(|info| info.accent_color.eq_ignore_ascii_case("#00bf13"));
     let color = accent::color(pack, &choice);
-    ui.set_accent_hex(choice.clone().into());
-    ui.set_pack_accent_color(accent::color(pack, ""));
+    let default_green = color == slint::Color::from_rgb_u8(11, 114, 41);
+    ui.set_accent_hex(theme.accent_color.into());
+    ui.set_ignore_pack_color(theme.ignore_pack_color);
+    ui.set_saved_ignore_pack_color(theme.ignore_pack_color);
     ui.set_accent_color(color);
     ui.set_accent_is_default(default_green);
     ui.set_accent_soft_color(accent::soft_color(color, default_green));
+    ui.set_themed_icon(logo::icon(color, default_green));
 }
 fn template_values(
     paths: &Paths,
@@ -363,6 +367,8 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
         .map(String::as_str)
         .unwrap_or(&pack.name);
     let values = template_values(paths, pack, name, ui.get_memory_mb());
+    let custom_accent =
+        accent::color(pack, &accent::choice(paths, pack)) != slint::Color::from_rgb_u8(11, 114, 41);
     let assets = format_v3::asset_dir(paths, pack);
     static REGISTERED_FONTS: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
@@ -439,8 +445,8 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
                 .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
                 .and_then(|p| slint::Image::load_from_path(&assets.join(p)).ok())
                 .unwrap_or_default();
-            let color = layer["color"]
-                .as_str()
+            let layer_color = layer["color"].as_str().unwrap_or("");
+            let color = Some(layer_color)
                 .filter(|s| s.len() == 7 && s.starts_with('#'))
                 .and_then(|s| {
                     (1..7)
@@ -450,6 +456,16 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
                 })
                 .map(|v| slint::Color::from_rgb_u8(v[0], v[1], v[2]))
                 .unwrap_or(slint::Color::from_rgb_u8(255, 255, 255));
+            // The original GTNH card uses this green for accent text. Keep its
+            // exact color with the default theme and tint it for custom themes.
+            let color = if custom_accent
+                && info.accent_color.eq_ignore_ascii_case("#00bf13")
+                && layer_color.eq_ignore_ascii_case("#d4ffac")
+            {
+                ui.get_accent_soft_color()
+            } else {
+                color
+            };
             layers.push((
                 layer["z"].as_i64().unwrap_or(0),
                 CardLayer {
@@ -1301,9 +1317,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(pack) = pack else {
                 return;
             };
-            match accent::save(&paths, &pack, &choice) {
+            match accent::save(&paths, &choice, ui.get_ignore_pack_color()) {
                 Ok(()) => {
                     apply_accent(&ui, &paths, &pack);
+                    update_card(&ui, &paths, &pack, 0);
                     ui.set_accent_modal_open(false);
                 }
                 Err(error) => report_error(
@@ -1319,15 +1336,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = ui.as_weak();
         ui.on_accent_preview(move |hex| {
             if let Some(ui) = weak.upgrade() {
-                let color = if hex.is_empty() {
-                    Some(ui.get_pack_accent_color())
-                } else {
-                    accent::parse(&hex)
-                };
+                let color = accent::parse(&hex);
                 ui.set_accent_valid(color.is_some());
                 if let Some(color) = color {
                     ui.set_accent_preview_color(color);
+                    let (hue, saturation, value) = accent::hsv(color);
+                    ui.set_picker_hue(hue);
+                    ui.set_picker_saturation(saturation);
+                    ui.set_picker_value(value);
+                    ui.set_picker_base_color(accent::from_hsv(hue, 1.0, 1.0));
                 }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_accent_pick_hue(move |hue| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_ignore_pack_color(true);
+                let color =
+                    accent::from_hsv(hue, ui.get_picker_saturation(), ui.get_picker_value());
+                ui.set_accent_draft(accent::hex(color).into());
+                ui.set_accent_preview_color(color);
+                ui.set_accent_valid(true);
+                ui.set_picker_hue(hue.clamp(0.0, 1.0));
+                ui.set_picker_base_color(accent::from_hsv(hue, 1.0, 1.0));
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_accent_pick_sv(move |saturation, darkness| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_ignore_pack_color(true);
+                let saturation = saturation.clamp(0.0, 1.0);
+                let value = (1.0 - darkness).clamp(0.0, 1.0);
+                let color = accent::from_hsv(ui.get_picker_hue(), saturation, value);
+                ui.set_accent_draft(accent::hex(color).into());
+                ui.set_accent_preview_color(color);
+                ui.set_accent_valid(true);
+                ui.set_picker_saturation(saturation);
+                ui.set_picker_value(value);
             }
         });
     }
