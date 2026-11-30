@@ -286,7 +286,7 @@ export component AppWindow inherits Window {
         Rectangle {
             x: (parent.width - 420px * root.k) / 2; y: (parent.height - 530px * root.k) / 2;
             width: 420px * root.k; height: 530px * root.k; border-radius: 17px * root.k;
-            border-width: 1px * root.k; border-color: #ffffffaa; background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
+            border-width: 1px * root.k; border-color: root.accent-soft-color; background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
             drop-shadow-offset-y: 22px * root.k; drop-shadow-blur: 70px * root.k; drop-shadow-color: #001405a0;
             Text { x: 24px * root.k; y: 20px * root.k; text: tr.accent-color-label; color: white; font-family: "Unbounded"; font-size: 18px * root.k; font-weight: 600; }
             Text { x: 24px * root.k; y: 56px * root.k; width: parent.width - 48px * root.k; text: tr.accent-hint; color: root.accent-is-default ? #a8c9aa : root.accent-soft-color; font-size: 11px * root.k; wrap: word-wrap; }

@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
@@ -117,40 +117,25 @@ pub(crate) fn parse_color(s: &str) -> slint::Color {
     slint::Color::from_rgb_u8(255, 255, 255)
 }
 
-fn refresh(ui: &EditorWindow, project: &Project, selected: i32, draft: &Rc<RefCell<Vec<String>>>) {
-    let scene_views = project
-        .scenes()
-        .iter()
-        .map(|scene| EditorSceneView {
-            id: scene["id"].as_str().unwrap_or("").into(),
-            versions: scene["versions"]
-                .as_array()
-                .map(|v| {
-                    v.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_else(|| "Все версии".to_owned())
-                .into(),
-        })
-        .collect::<Vec<_>>();
-    ui.set_scenes(ModelRc::new(VecModel::from(scene_views)));
-    ui.set_selected_scene(project.active_scene as i32);
-    ui.set_scene_versions(
-        project.scenes()[project.active_scene]["versions"]
-            .as_array()
-            .map(|v| {
-                v.iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_default()
-            .into(),
-    );
-    refresh_assets(ui, project);
-    refresh_translations(ui, project, ui.get_selected_translation());
+fn display_theme(ui: &EditorWindow, selected: &theme::Theme) {
+    let color = if selected.ignore_pack_color {
+        parse_color(&selected.accent_color)
+    } else {
+        let pack_color = ui.get_preview_accent();
+        if pack_color == slint::Color::from_rgb_u8(0, 191, 19) {
+            slint::Color::from_rgb_u8(11, 114, 41)
+        } else {
+            pack_color
+        }
+    };
+    ui.set_theme_accent(color);
+    ui.set_themed_icon(logo::icon(
+        color,
+        color == slint::Color::from_rgb_u8(11, 114, 41),
+    ));
+}
+
+fn refresh_preview(ui: &EditorWindow, project: &Project) {
     let views = project
         .layers()
         .iter()
@@ -191,12 +176,12 @@ fn refresh(ui: &EditorWindow, project: &Project, selected: i32, draft: &Rc<RefCe
                         .collect()
                 })
                 .unwrap_or_default();
-            let text = template::render(
-                project.ru[&text_key].as_str().unwrap_or(""),
-                &translations,
-                &values,
-                1,
-            );
+            let source = if text_key.starts_with('{') {
+                text_key.as_str()
+            } else {
+                project.ru[&text_key].as_str().unwrap_or("")
+            };
+            let text = template::render(source, &translations, &values, 1);
             let image_asset = if matches!(kind, "gif" | "video") {
                 layer["frames"][0].as_str()
             } else {
@@ -225,6 +210,14 @@ fn refresh(ui: &EditorWindow, project: &Project, selected: i32, draft: &Rc<RefCe
         })
         .collect::<Vec<_>>();
     ui.set_layers(ModelRc::new(VecModel::from(views)));
+}
+
+fn refresh_layer_fields(
+    ui: &EditorWindow,
+    project: &Project,
+    selected: i32,
+    draft: &Rc<RefCell<Vec<String>>>,
+) {
     let selected = selected.clamp(-1, project.layers().len() as i32 - 1);
     ui.set_selected_layer(selected);
     let fields = if let Some(layer) = project.layers().get(selected as usize) {
@@ -265,6 +258,44 @@ fn refresh(ui: &EditorWindow, project: &Project, selected: i32, draft: &Rc<RefCe
     ui.set_field_color(fields[10].clone().into());
     ui.set_field_opacity(fields[11].clone().into());
     *draft.borrow_mut() = fields;
+}
+
+fn refresh(ui: &EditorWindow, project: &Project, selected: i32, draft: &Rc<RefCell<Vec<String>>>) {
+    let scene_views = project
+        .scenes()
+        .iter()
+        .map(|scene| EditorSceneView {
+            id: scene["id"].as_str().unwrap_or("").into(),
+            versions: scene["versions"]
+                .as_array()
+                .map(|v| {
+                    v.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_else(|| "Все версии".to_owned())
+                .into(),
+        })
+        .collect::<Vec<_>>();
+    ui.set_scenes(ModelRc::new(VecModel::from(scene_views)));
+    ui.set_selected_scene(project.active_scene as i32);
+    ui.set_scene_versions(
+        project.scenes()[project.active_scene]["versions"]
+            .as_array()
+            .map(|v| {
+                v.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+            .into(),
+    );
+    refresh_assets(ui, project);
+    refresh_translations(ui, project, ui.get_selected_translation());
+    refresh_preview(ui, project);
+    refresh_layer_fields(ui, project, selected, draft);
 }
 
 fn translation_keys(project: &Project) -> Vec<String> {
@@ -476,21 +507,7 @@ pub fn run(root: PathBuf) -> Result<()> {
     let launcher_theme = theme::data_dir()
         .map(|data| theme::load(&data))
         .unwrap_or_default();
-    let editor_color = if launcher_theme.ignore_pack_color {
-        parse_color(&launcher_theme.accent_color)
-    } else {
-        let pack_color = ui.get_preview_accent();
-        if pack_color == slint::Color::from_rgb_u8(0, 191, 19) {
-            slint::Color::from_rgb_u8(11, 114, 41)
-        } else {
-            pack_color
-        }
-    };
-    ui.set_theme_accent(editor_color);
-    ui.set_themed_icon(logo::icon(
-        editor_color,
-        editor_color == slint::Color::from_rgb_u8(11, 114, 41),
-    ));
+    display_theme(&ui, &launcher_theme);
     ui.set_java_input(project.borrow().profile["java"].to_string().into());
     ui.set_server_input(
         project.borrow().profile["server"]
@@ -611,15 +628,26 @@ pub fn run(root: PathBuf) -> Result<()> {
     }
     {
         let project = project.clone();
-        let draft = draft.clone();
         let weak = ui.as_weak();
-        ui.on_apply_translation(move || {
+        ui.on_translation_edited(move |field, value| {
             if let Some(ui) = weak.upgrade() {
                 let mut project = project.borrow_mut();
-                let old = translation_keys(&project)
+                let Some(old) = translation_keys(&project)
                     .get(ui.get_selected_translation() as usize)
-                    .cloned();
-                let key = ui.get_translation_key().trim().to_owned();
+                    .cloned()
+                else {
+                    return;
+                };
+                if field == 1 || field == 2 {
+                    if field == 1 {
+                        project.ru[&old] = json!(value.as_str());
+                    } else {
+                        project.en[&old] = json!(value.as_str());
+                    }
+                    refresh_preview(&ui, &project);
+                    return;
+                }
+                let key = value.trim();
                 if key.is_empty()
                     || key.contains('{')
                     || key.contains('}')
@@ -628,39 +656,57 @@ pub fn run(root: PathBuf) -> Result<()> {
                     ui.set_status(crate::i18n::message("invalid_key").into());
                     return;
                 }
-                if old.as_deref() != Some(&key) && project.ru.get(&key).is_some() {
+                if key != old && project.ru.get(key).is_some() {
                     ui.set_status(crate::i18n::message("key_exists").into());
                     return;
                 }
-                if let Some(old) = &old {
-                    project.ru.as_object_mut().unwrap().remove(old);
-                    project.en.as_object_mut().unwrap().remove(old);
-                    for scene in project.scenes_mut() {
-                        for layer in scene["layers"].as_array_mut().into_iter().flatten() {
-                            if layer["textKey"] == *old {
-                                layer["textKey"] = json!(key);
-                            }
+                if key == old {
+                    return;
+                }
+                let ru = project
+                    .ru
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(&old)
+                    .unwrap_or(json!(""));
+                let en = project
+                    .en
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(&old)
+                    .unwrap_or(json!(""));
+                project.ru[key] = ru;
+                project.en[key] = en;
+                for scene in project.scenes_mut() {
+                    for layer in scene["layers"].as_array_mut().into_iter().flatten() {
+                        if layer["textKey"] == old {
+                            layer["textKey"] = json!(key);
                         }
                     }
-                    if project.profile["nameKey"] == *old {
-                        project.profile["nameKey"] = json!(key);
-                    }
                 }
-                project.ru[&key] = json!(ui.get_translation_ru().as_str());
-                project.en[&key] = json!(ui.get_translation_en().as_str());
+                if project.profile["nameKey"] == old {
+                    project.profile["nameKey"] = json!(key);
+                }
                 let selected = translation_keys(&project)
                     .iter()
-                    .position(|k| k == &key)
+                    .position(|k| k == key)
                     .unwrap_or(0);
-                refresh_translations(&ui, &project, selected as i32);
-                refresh(&ui, &project, ui.get_selected_layer(), &draft);
-                ui.set_status(crate::i18n::message("translation_updated").into());
+                let entries = translation_keys(&project)
+                    .iter()
+                    .map(|key| EditorTranslationView {
+                        key: key.as_str().into(),
+                        ru: project.ru[key].as_str().unwrap_or("").into(),
+                        en: project.en[key].as_str().unwrap_or("").into(),
+                    })
+                    .collect::<Vec<_>>();
+                ui.set_translations(ModelRc::new(VecModel::from(entries)));
+                ui.set_selected_translation(selected as i32);
+                refresh_preview(&ui, &project);
             }
         });
     }
     {
         let weak = ui.as_weak();
-        let follow_pack_color = !launcher_theme.ignore_pack_color;
         ui.on_accent_edited(move |value| {
             if value.len() == 7
                 && value.starts_with('#')
@@ -668,19 +714,10 @@ pub fn run(root: PathBuf) -> Result<()> {
             {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_preview_accent(parse_color(&value));
-                    if follow_pack_color {
-                        let pack_color = ui.get_preview_accent();
-                        let color = if pack_color == slint::Color::from_rgb_u8(0, 191, 19) {
-                            slint::Color::from_rgb_u8(11, 114, 41)
-                        } else {
-                            pack_color
-                        };
-                        ui.set_theme_accent(color);
-                        ui.set_themed_icon(logo::icon(
-                            color,
-                            color == slint::Color::from_rgb_u8(11, 114, 41),
-                        ));
-                    }
+                    let selected = theme::data_dir()
+                        .map(|data| theme::load(&data))
+                        .unwrap_or_default();
+                    display_theme(&ui, &selected);
                 }
             }
         });
@@ -691,15 +728,30 @@ pub fn run(root: PathBuf) -> Result<()> {
         let weak = ui.as_weak();
         ui.on_select_layer(move |index| {
             if let Some(ui) = weak.upgrade() {
-                refresh(&ui, &project.borrow(), index, &draft);
+                refresh_layer_fields(&ui, &project.borrow(), index, &draft);
             }
         });
     }
     {
         let draft = draft.clone();
+        let project = project.clone();
+        let weak = ui.as_weak();
         ui.on_field_edited(move |index, value| {
             if let Some(slot) = draft.borrow_mut().get_mut(index as usize) {
                 *slot = value.to_string();
+            }
+            if let Some(ui) = weak.upgrade() {
+                let selected = ui.get_selected_layer();
+                if selected >= 0
+                    && apply(
+                        &mut project.borrow_mut(),
+                        selected as usize,
+                        &draft.borrow(),
+                    )
+                    .is_ok()
+                {
+                    refresh_preview(&ui, &project.borrow());
+                }
             }
         });
     }
@@ -707,20 +759,33 @@ pub fn run(root: PathBuf) -> Result<()> {
         let project = project.clone();
         let draft = draft.clone();
         let weak = ui.as_weak();
-        ui.on_apply_fields(move || {
+        ui.on_move_layer(move |index, x, y| {
             if let Some(ui) = weak.upgrade() {
-                let selected = ui.get_selected_layer();
-                let result = apply(
-                    &mut project.borrow_mut(),
-                    selected as usize,
-                    &draft.borrow(),
-                );
-                match result {
-                    Ok(()) => {
-                        refresh(&ui, &project.borrow(), selected, &draft);
-                        ui.set_status(crate::i18n::message("layer_updated").into());
+                let mut project = project.borrow_mut();
+                let Some(layer) = project.layers_mut().get_mut(index as usize) else {
+                    return;
+                };
+                let width = layer["rect"][2].as_f64().unwrap_or(0.0);
+                let height = layer["rect"][3].as_f64().unwrap_or(0.0);
+                let x = (x as f64).clamp(0.0, (1.0 - width).max(0.0));
+                let y = (y as f64).clamp(0.0, (1.0 - height).max(0.0));
+                layer["rect"][0] = json!(x);
+                layer["rect"][1] = json!(y);
+                let model = ui.get_layers();
+                if let Some(mut view) = model.row_data(index as usize) {
+                    view.x = x as f32;
+                    view.y = y as f32;
+                    model.set_row_data(index as usize, view);
+                }
+                if ui.get_selected_layer() == index {
+                    ui.set_field_x(x.to_string().into());
+                    ui.set_field_y(y.to_string().into());
+                    if let Some(value) = draft.borrow_mut().get_mut(4) {
+                        *value = x.to_string();
                     }
-                    Err(error) => ui.set_status(error.to_string().into()),
+                    if let Some(value) = draft.borrow_mut().get_mut(5) {
+                        *value = y.to_string();
+                    }
                 }
             }
         });
@@ -990,6 +1055,24 @@ pub fn run(root: PathBuf) -> Result<()> {
                             ui.set_status(crate::i18n::message("frames_imported").into());
                         }
                         Err(error) => ui.set_status(error.to_string().into()),
+                    }
+                }
+            },
+        );
+    }
+    let theme_timer = slint::Timer::default();
+    if let Some(data) = theme::data_dir() {
+        let current = Rc::new(RefCell::new(launcher_theme));
+        let weak = ui.as_weak();
+        theme_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(300),
+            move || {
+                let selected = theme::load(&data);
+                if *current.borrow() != selected {
+                    *current.borrow_mut() = selected.clone();
+                    if let Some(ui) = weak.upgrade() {
+                        display_theme(&ui, &selected);
                     }
                 }
             },

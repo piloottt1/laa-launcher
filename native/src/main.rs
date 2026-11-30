@@ -424,8 +424,16 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
             has_media |= matches!(kind, "gif" | "video");
             let text = layer["textKey"]
                 .as_str()
-                .and_then(|key| strings.and_then(|t| t.get(key)))
-                .cloned()
+                .map(|key| {
+                    if key.starts_with('{') {
+                        key.to_owned()
+                    } else {
+                        strings
+                            .and_then(|t| t.get(key))
+                            .cloned()
+                            .unwrap_or_default()
+                    }
+                })
                 .unwrap_or_default();
             let text = strings
                 .map(|map| template::render(&text, map, &values, ui.get_random_seed() as u64))
@@ -1228,8 +1236,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     let mut child = child_ref.lock().unwrap().take().unwrap();
-                    let _ = child.wait();
-                    result.ok_or_else(|| anyhow::anyhow!("loginFailed|detail=No account returned"))
+                    let status = child.wait()?;
+                    if !status.success() {
+                        anyhow::bail!("loginFailed|detail=PineconeMC exited with {status}");
+                    }
+                    result
+                        .or_else(|| core::ely_account(&paths, &config).ok())
+                        .ok_or_else(|| anyhow::anyhow!("loginFailed|detail=No account returned"))
                 })();
                 // An error path may exit before waiting above; reap the process here.
                 if let Some(mut child) = child_ref.lock().unwrap().take() {
