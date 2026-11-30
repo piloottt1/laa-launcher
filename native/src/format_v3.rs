@@ -211,7 +211,16 @@ fn validate_profile(
             match layer["type"].as_str().context("invalidPackProfile")? {
                 "text" => {
                     let key = layer["textKey"].as_str().context("invalidPackProfile")?;
-                    if !keys.contains(&key.to_owned()) {
+                    let random_prefix = key
+                        .strip_prefix("{random:")
+                        .and_then(|value| value.strip_suffix('}'));
+                    let valid_random = random_prefix.is_some_and(|prefix| {
+                        !prefix.is_empty()
+                            && keys.iter().any(|candidate| {
+                                candidate.starts_with(prefix) && candidate.len() > prefix.len()
+                            })
+                    });
+                    if !keys.contains(&key.to_owned()) && !valid_random {
                         bail!("invalidPackProfile");
                     }
                 }

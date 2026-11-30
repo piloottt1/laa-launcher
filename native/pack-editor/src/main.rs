@@ -328,6 +328,35 @@ fn welcome() -> Result<Option<PathBuf>> {
             }
         });
     }
+    let theme_timer = slint::Timer::default();
+    {
+        let current = Rc::new(RefCell::new(selected_theme));
+        let weak = ui.as_weak();
+        let data = data.clone();
+        theme_timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(300),
+            move || {
+                let selected = theme::load(&data);
+                if *current.borrow() == selected {
+                    return;
+                }
+                *current.borrow_mut() = selected.clone();
+                if let Some(ui) = weak.upgrade() {
+                    let color = if selected.ignore_pack_color {
+                        editor::parse_color(&selected.accent_color)
+                    } else {
+                        slint::Color::from_rgb_u8(11, 114, 41)
+                    };
+                    ui.set_theme_accent(color);
+                    ui.set_themed_icon(logo::icon(
+                        color,
+                        color == slint::Color::from_rgb_u8(11, 114, 41),
+                    ));
+                }
+            },
+        );
+    }
     ui.show()?;
     #[cfg(target_os = "windows")]
     {
