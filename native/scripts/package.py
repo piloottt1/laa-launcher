@@ -24,7 +24,7 @@ def main():
     if not (vendor / "pinecone").is_dir():
         parser.error("vendor-root must contain a pinecone directory")
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / ("cargo.exe" if PLATFORM == "windows" else "cargo"))
-    subprocess.run([cargo, "build", "--release", "--locked", "--manifest-path", str(NATIVE / "Cargo.toml")], check=True)
+    subprocess.run([cargo, "build", "--release", "--locked", "--workspace", "--manifest-path", str(NATIVE / "Cargo.toml")], check=True)
     target = Path(os.environ.get("CARGO_TARGET_DIR", NATIVE / "target")).resolve()
     version = __import__("tomllib").loads((NATIVE / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     output = args.output.resolve()

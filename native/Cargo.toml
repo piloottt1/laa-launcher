@@ -1,17 +1,16 @@
 [package]
 name = "laa-launcher-native"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2021"
 license = "GPL-3.0-only"
 build = "build.rs"
 
+[workspace]
+members = ["pack-editor"]
+
 [[bin]]
 name = "laa-launcher"
 path = "src/main.rs"
-
-[[bin]]
-name = "laa-pack-editor"
-path = "src/bin/laa-pack-editor.rs"
 
 [dependencies]
 anyhow = "1"
@@ -25,7 +24,6 @@ sha2 = "0.10"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 slint = { version = "=1.19.0", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "raw-window-handle-06", "unstable-winit-030", "unstable-fontique-012", "compat-1-18"] }
 raw-window-handle = "0.6"
-rfd = "0.18"
 ureq = "2"
 url = "2"
 uuid = { version = "1", features = ["v4"] }

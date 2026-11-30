@@ -3,10 +3,14 @@
     windows_subsystem = "windows"
 )]
 
-#[path = "../editor.rs"]
 mod editor;
-#[path = "../template.rs"]
+mod i18n;
+#[path = "../../shared/logo.rs"]
+mod logo;
+#[path = "../../shared/template.rs"]
 mod template;
+#[path = "../../shared/theme.rs"]
+mod theme;
 
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
@@ -95,24 +99,7 @@ fn import_project(project: &Path, archive: &Path) -> Result<()> {
 }
 
 fn editor_data() -> Result<PathBuf> {
-    let executable = std::env::current_exe()?;
-    let directory = executable
-        .parent()
-        .context("Editor executable has no directory")?;
-    let root = if directory.file_name().is_some_and(|name| name == "bin") {
-        directory.parent().context("Editor bin has no root")?
-    } else if directory
-        .file_name()
-        .is_some_and(|name| name == "debug" || name == "release")
-    {
-        directory
-            .parent()
-            .and_then(Path::parent)
-            .context("Editor target has no root")?
-    } else {
-        directory
-    };
-    Ok(root.join("data"))
+    theme::data_dir().context("Editor data directory is unavailable")
 }
 
 fn recent_file(data: &Path) -> PathBuf {
@@ -236,6 +223,18 @@ fn round_welcome(ui: &EditorWelcomeWindow) {
 fn welcome() -> Result<Option<PathBuf>> {
     let data = editor_data()?;
     let ui = EditorWelcomeWindow::new()?;
+    ui.global::<I18n>().on_translate(i18n::translator(&data));
+    let selected_theme = theme::load(&data);
+    let icon_color = if selected_theme.ignore_pack_color {
+        editor::parse_color(&selected_theme.accent_color)
+    } else {
+        slint::Color::from_rgb_u8(11, 114, 41)
+    };
+    ui.set_theme_accent(icon_color);
+    ui.set_themed_icon(logo::icon(
+        icon_color,
+        icon_color == slint::Color::from_rgb_u8(11, 114, 41),
+    ));
     let recent = fs::read_to_string(recent_file(&data))
         .ok()
         .map(PathBuf::from)
@@ -262,7 +261,7 @@ fn welcome() -> Result<Option<PathBuf>> {
                 return;
             };
             if !project.join("profile.json").is_file() {
-                ui.set_status("В папке нет profile.json".into());
+                ui.set_status(i18n::message("missing_profile").into());
                 return;
             }
             let _ = save_recent(&data, &project);
