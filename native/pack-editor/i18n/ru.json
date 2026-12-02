@@ -61,5 +61,10 @@
   "import_running": "Импорт уже выполняется",
   "preparing_frames": "Подготавливаю кадры…",
   "frames_imported": "Кадры импортированы",
-  "missing_profile": "В папке нет profile.json"
+  "missing_profile": "В папке нет profile.json",
+  "unsaved_title": "Сохранить изменения?",
+  "unsaved_hint": "В проекте есть несохранённые изменения.",
+  "discard": "Не сохранять",
+  "cancel": "Отмена",
+  "invalid_layer_fields": "Заверши редактирование полей слоя перед сохранением"
 }

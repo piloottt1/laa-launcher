@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -52,6 +52,110 @@ struct Project {
     ru: Value,
     en: Value,
     active_scene: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Snapshot {
+    profile: Value,
+    ru: Value,
+    en: Value,
+    active_scene: usize,
+    accent: String,
+    java: String,
+    server: String,
+}
+
+impl Snapshot {
+    fn capture(project: &Project, ui: &EditorWindow) -> Self {
+        Self {
+            profile: project.profile.clone(),
+            ru: project.ru.clone(),
+            en: project.en.clone(),
+            active_scene: project.active_scene,
+            accent: ui.get_accent_input().to_string(),
+            java: ui.get_java_input().to_string(),
+            server: ui.get_server_input().to_string(),
+        }
+    }
+    fn dirty(&self, saved: &Self) -> bool {
+        self.profile != saved.profile
+            || self.ru != saved.ru
+            || self.en != saved.en
+            || self.accent != saved.accent
+            || self.java != saved.java
+            || self.server != saved.server
+    }
+    fn restore(&self, project: &mut Project, ui: &EditorWindow, draft: &Rc<RefCell<Vec<String>>>) {
+        project.profile = self.profile.clone();
+        project.ru = self.ru.clone();
+        project.en = self.en.clone();
+        project.active_scene = self
+            .active_scene
+            .min(project.scenes().len().saturating_sub(1));
+        ui.set_accent_input(self.accent.clone().into());
+        ui.set_preview_accent(parse_color(&self.accent));
+        ui.set_java_input(self.java.clone().into());
+        ui.set_server_input(self.server.clone().into());
+        let theme = theme::data_dir()
+            .map(|data| theme::load(&data))
+            .unwrap_or_default();
+        display_theme(ui, &theme);
+        refresh(ui, project, ui.get_selected_layer(), draft);
+    }
+}
+
+struct History {
+    current: Snapshot,
+    saved: Snapshot,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+}
+
+impl History {
+    fn new(current: Snapshot) -> Self {
+        Self {
+            saved: current.clone(),
+            current,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
+    }
+    fn record(&mut self, next: Snapshot) {
+        if self.current != next {
+            self.undo.push(self.current.clone());
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+            self.current = next;
+            self.redo.clear();
+        }
+    }
+    fn undo(&mut self) -> Option<Snapshot> {
+        let previous = self.undo.pop()?;
+        self.redo
+            .push(std::mem::replace(&mut self.current, previous.clone()));
+        Some(previous)
+    }
+    fn redo(&mut self) -> Option<Snapshot> {
+        let next = self.redo.pop()?;
+        self.undo
+            .push(std::mem::replace(&mut self.current, next.clone()));
+        Some(next)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TransformMode {
+    Move,
+    Resize,
+}
+
+#[derive(Clone, Copy)]
+struct Transform {
+    index: usize,
+    start: (f64, f64),
+    rect: [f64; 4],
+    mode: TransformMode,
 }
 
 impl Project {
@@ -440,6 +544,8 @@ fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()
 pub fn run(root: PathBuf) -> Result<()> {
     let project = Rc::new(RefCell::new(Project::open(root)?));
     let draft = Rc::new(RefCell::new(Vec::new()));
+    let invalid_draft = Rc::new(Cell::new(false));
+    let transform: Rc<RefCell<Option<Transform>>> = Rc::new(RefCell::new(None));
     let media_rx: Rc<RefCell<Option<mpsc::Receiver<Result<(usize, String, Vec<String>)>>>>> =
         Rc::new(RefCell::new(None));
     let ui = EditorWindow::new()?;
@@ -516,6 +622,10 @@ pub fn run(root: PathBuf) -> Result<()> {
             .into(),
     );
     refresh(&ui, &project.borrow(), 0, &draft);
+    let history = Rc::new(RefCell::new(History::new(Snapshot::capture(
+        &project.borrow(),
+        &ui,
+    ))));
     {
         let project = project.clone();
         let draft = draft.clone();
@@ -725,16 +835,19 @@ pub fn run(root: PathBuf) -> Result<()> {
     {
         let project = project.clone();
         let draft = draft.clone();
+        let invalid_draft = invalid_draft.clone();
         let weak = ui.as_weak();
         ui.on_select_layer(move |index| {
             if let Some(ui) = weak.upgrade() {
                 refresh_layer_fields(&ui, &project.borrow(), index, &draft);
+                invalid_draft.set(false);
             }
         });
     }
     {
         let draft = draft.clone();
         let project = project.clone();
+        let invalid_draft = invalid_draft.clone();
         let weak = ui.as_weak();
         ui.on_field_edited(move |index, value| {
             if let Some(slot) = draft.borrow_mut().get_mut(index as usize) {
@@ -742,52 +855,113 @@ pub fn run(root: PathBuf) -> Result<()> {
             }
             if let Some(ui) = weak.upgrade() {
                 let selected = ui.get_selected_layer();
-                if selected >= 0
-                    && apply(
+                if selected >= 0 {
+                    match apply(
                         &mut project.borrow_mut(),
                         selected as usize,
                         &draft.borrow(),
-                    )
-                    .is_ok()
-                {
-                    refresh_preview(&ui, &project.borrow());
+                    ) {
+                        Ok(()) => {
+                            invalid_draft.set(false);
+                            refresh_preview(&ui, &project.borrow());
+                        }
+                        Err(_) => invalid_draft.set(true),
+                    }
                 }
             }
         });
     }
     {
         let project = project.clone();
-        let draft = draft.clone();
+        let transform = transform.clone();
         let weak = ui.as_weak();
-        ui.on_move_layer(move |index, x, y| {
-            if let Some(ui) = weak.upgrade() {
-                let mut project = project.borrow_mut();
-                let Some(layer) = project.layers_mut().get_mut(index as usize) else {
-                    return;
-                };
-                let width = layer["rect"][2].as_f64().unwrap_or(0.0);
-                let height = layer["rect"][3].as_f64().unwrap_or(0.0);
-                let x = (x as f64).clamp(0.0, (1.0 - width).max(0.0));
-                let y = (y as f64).clamp(0.0, (1.0 - height).max(0.0));
-                layer["rect"][0] = json!(x);
-                layer["rect"][1] = json!(y);
-                let model = ui.get_layers();
-                if let Some(mut view) = model.row_data(index as usize) {
-                    view.x = x as f32;
-                    view.y = y as f32;
-                    model.set_row_data(index as usize, view);
+        ui.on_begin_transform(move |x, y| {
+            let Some(ui) = weak.upgrade() else { return };
+            let project = project.borrow();
+            let point = (x as f64, y as f64);
+            let selected = ui.get_selected_layer();
+            let hit = project
+                .layers()
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(index, layer)| {
+                    let rect = &layer["rect"];
+                    let r = [0, 1, 2, 3].map(|i| rect[i].as_f64().unwrap_or(0.0));
+                    let inside = point.0 >= r[0]
+                        && point.0 <= r[0] + r[2]
+                        && point.1 >= r[1]
+                        && point.1 <= r[1] + r[3];
+                    let corner = selected == index as i32
+                        && (point.0 - (r[0] + r[2])).abs() <= 0.025
+                        && (point.1 - (r[1] + r[3])).abs() <= 0.025;
+                    (inside || corner).then_some((index, r, corner))
+                });
+            drop(project);
+            if let Some((index, rect, corner)) = hit {
+                ui.invoke_select_layer(index as i32);
+                *transform.borrow_mut() = Some(Transform {
+                    index,
+                    start: point,
+                    rect,
+                    mode: if corner {
+                        TransformMode::Resize
+                    } else {
+                        TransformMode::Move
+                    },
+                });
+            } else {
+                *transform.borrow_mut() = None;
+            }
+        });
+    }
+    {
+        let project = project.clone();
+        let draft = draft.clone();
+        let transform = transform.clone();
+        let weak = ui.as_weak();
+        ui.on_update_transform(move |x, y| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(t) = *transform.borrow() else { return };
+            let delta = (x as f64 - t.start.0, y as f64 - t.start.1);
+            let mut rect = t.rect;
+            match t.mode {
+                TransformMode::Move => {
+                    rect[0] = (t.rect[0] + delta.0).clamp(0.0, (1.0 - t.rect[2]).max(0.0));
+                    rect[1] = (t.rect[1] + delta.1).clamp(0.0, (1.0 - t.rect[3]).max(0.0));
                 }
-                if ui.get_selected_layer() == index {
-                    ui.set_field_x(x.to_string().into());
-                    ui.set_field_y(y.to_string().into());
-                    if let Some(value) = draft.borrow_mut().get_mut(4) {
-                        *value = x.to_string();
-                    }
-                    if let Some(value) = draft.borrow_mut().get_mut(5) {
-                        *value = y.to_string();
-                    }
+                TransformMode::Resize => {
+                    rect[2] = (t.rect[2] + delta.0).clamp(0.02, 1.0 - t.rect[0]);
+                    rect[3] = (t.rect[3] + delta.1).clamp(0.02, 1.0 - t.rect[1]);
                 }
             }
+            if let Some(layer) = project.borrow_mut().layers_mut().get_mut(t.index) {
+                layer["rect"] = json!(rect);
+            }
+            let model = ui.get_layers();
+            if let Some(mut view) = model.row_data(t.index) {
+                view.x = rect[0] as f32;
+                view.y = rect[1] as f32;
+                view.w = rect[2] as f32;
+                view.h = rect[3] as f32;
+                model.set_row_data(t.index, view);
+            }
+            let values = rect.map(|v| v.to_string());
+            ui.set_field_x(values[0].clone().into());
+            ui.set_field_y(values[1].clone().into());
+            ui.set_field_w(values[2].clone().into());
+            ui.set_field_h(values[3].clone().into());
+            for (i, value) in values.into_iter().enumerate() {
+                if let Some(slot) = draft.borrow_mut().get_mut(i + 4) {
+                    *slot = value;
+                }
+            }
+        });
+    }
+    {
+        let transform = transform.clone();
+        ui.on_end_transform(move || {
+            *transform.borrow_mut() = None;
         });
     }
     {
@@ -857,6 +1031,8 @@ pub fn run(root: PathBuf) -> Result<()> {
     }
     {
         let project = project.clone();
+        let history = history.clone();
+        let invalid_draft = invalid_draft.clone();
         let weak = ui.as_weak();
         ui.on_save_project(move || {
             if let Some(ui) = weak.upgrade() {
@@ -864,6 +1040,9 @@ pub fn run(root: PathBuf) -> Result<()> {
                 let java = ui.get_java_input().parse::<u8>();
                 let server = ui.get_server_input().to_string();
                 let result = (|| -> Result<()> {
+                    if invalid_draft.get() {
+                        bail!(crate::i18n::message("invalid_layer_fields"));
+                    }
                     if accent.len() != 7
                         || !accent.starts_with('#')
                         || !accent[1..].bytes().all(|c| c.is_ascii_hexdigit())
@@ -881,7 +1060,13 @@ pub fn run(root: PathBuf) -> Result<()> {
                     project.save()
                 })();
                 let message = match result {
-                    Ok(()) => format!("Сохранено: {}", project.borrow().root.display()),
+                    Ok(()) => {
+                        let snapshot = Snapshot::capture(&project.borrow(), &ui);
+                        let mut history = history.borrow_mut();
+                        history.record(snapshot.clone());
+                        history.saved = snapshot;
+                        format!("Сохранено: {}", project.borrow().root.display())
+                    }
                     Err(e) => e.to_string(),
                 };
                 ui.set_status(message.into());
@@ -1078,6 +1263,114 @@ pub fn run(root: PathBuf) -> Result<()> {
             },
         );
     }
+    let history_timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let project = project.clone();
+        let history = history.clone();
+        let transform = transform.clone();
+        history_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(220),
+            move || {
+                if transform.borrow().is_some() {
+                    return;
+                }
+                if let Some(ui) = weak.upgrade() {
+                    history
+                        .borrow_mut()
+                        .record(Snapshot::capture(&project.borrow(), &ui));
+                }
+            },
+        );
+    }
+    {
+        let weak = ui.as_weak();
+        let project = project.clone();
+        let history = history.clone();
+        let draft = draft.clone();
+        ui.on_undo_change(move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut history = history.borrow_mut();
+                history.record(Snapshot::capture(&project.borrow(), &ui));
+                if let Some(previous) = history.undo() {
+                    previous.restore(&mut project.borrow_mut(), &ui, &draft);
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let project = project.clone();
+        let history = history.clone();
+        let draft = draft.clone();
+        ui.on_redo_change(move || {
+            if let Some(ui) = weak.upgrade() {
+                history
+                    .borrow_mut()
+                    .record(Snapshot::capture(&project.borrow(), &ui));
+                if let Some(next) = history.borrow_mut().redo() {
+                    next.restore(&mut project.borrow_mut(), &ui, &draft);
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let project = project.clone();
+        let history = history.clone();
+        let invalid_draft = invalid_draft.clone();
+        ui.on_request_close(move || {
+            if let Some(ui) = weak.upgrade() {
+                let snapshot = Snapshot::capture(&project.borrow(), &ui);
+                if invalid_draft.get() || snapshot.dirty(&history.borrow().saved) {
+                    ui.set_close_prompt(true);
+                } else {
+                    let _ = ui.window().hide();
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let project = project.clone();
+        let history = history.clone();
+        let invalid_draft = invalid_draft.clone();
+        ui.on_close_choice(move |choice| {
+            if let Some(ui) = weak.upgrade() {
+                match choice {
+                    0 => ui.set_close_prompt(false),
+                    1 => {
+                        ui.invoke_save_project();
+                        let snapshot = Snapshot::capture(&project.borrow(), &ui);
+                        if !invalid_draft.get() && !snapshot.dirty(&history.borrow().saved) {
+                            let _ = ui.window().hide();
+                        }
+                    }
+                    2 => {
+                        let _ = ui.window().hide();
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let project = project.clone();
+        let history = history.clone();
+        let invalid_draft = invalid_draft.clone();
+        ui.window().on_close_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                let snapshot = Snapshot::capture(&project.borrow(), &ui);
+                if invalid_draft.get() || snapshot.dirty(&history.borrow().saved) {
+                    ui.set_close_prompt(true);
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
     ui.show()?;
     #[cfg(target_os = "windows")]
     {
@@ -1114,5 +1407,27 @@ mod tests {
             "#123456"
         );
         Ok(())
+    }
+
+    #[test]
+    fn undo_redo_tracks_unsaved_changes_across_languages() {
+        let initial = Snapshot {
+            profile: json!({"appearance":{"scenes":[]}}),
+            ru: json!({"title":"Начало"}),
+            en: json!({"title":"Start"}),
+            active_scene: 0,
+            accent: "#0b7229".into(),
+            java: "25".into(),
+            server: String::new(),
+        };
+        let mut history = History::new(initial.clone());
+        let mut edited = initial.clone();
+        edited.ru["title"] = json!("Новый текст");
+        edited.en["title"] = json!("New text");
+        history.record(edited.clone());
+        assert!(history.current.dirty(&history.saved));
+        assert_eq!(history.undo(), Some(initial.clone()));
+        assert!(!history.current.dirty(&history.saved));
+        assert_eq!(history.redo(), Some(edited));
     }
 }
