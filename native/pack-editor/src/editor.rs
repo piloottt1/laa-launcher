@@ -52,6 +52,7 @@ struct Project {
     ru: Value,
     en: Value,
     active_scene: usize,
+    preview_seed: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +173,7 @@ impl Project {
             ru,
             en,
             active_scene: 0,
+            preview_seed: 1,
         })
     }
     fn scenes(&self) -> &Vec<Value> {
@@ -285,7 +287,7 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
             } else {
                 project.ru[&text_key].as_str().unwrap_or("")
             };
-            let text = template::render(source, &translations, &values, 1);
+            let text = template::render(source, &translations, &values, project.preview_seed);
             let image_asset = if matches!(kind, "gif" | "video") {
                 layer["frames"][0].as_str()
             } else {
@@ -360,6 +362,7 @@ fn refresh_layer_fields(
     ui.set_field_size(fields[8].clone().into());
     ui.set_field_font(fields[9].clone().into());
     ui.set_field_color(fields[10].clone().into());
+    ui.set_field_color_preview(parse_color(&fields[10]));
     ui.set_field_opacity(fields[11].clone().into());
     *draft.borrow_mut() = fields;
 }
@@ -378,7 +381,7 @@ fn refresh(ui: &EditorWindow, project: &Project, selected: i32, draft: &Rc<RefCe
                         .collect::<Vec<_>>()
                         .join(", ")
                 })
-                .unwrap_or_else(|| "Все версии".to_owned())
+                .unwrap_or_else(|| crate::i18n::message("all_versions"))
                 .into(),
         })
         .collect::<Vec<_>>();
@@ -454,7 +457,12 @@ fn refresh_assets(ui: &EditorWindow, project: &Project) {
                         .replace('\\', "/");
                     views.push(EditorAssetView {
                         path: label.into(),
-                        size: format!("{} КБ", (meta.len() + 1023) / 1024).into(),
+                        size: format!(
+                            "{} {}",
+                            (meta.len() + 1023) / 1024,
+                            crate::i18n::message("kilobytes")
+                        )
+                        .into(),
                         subtitle: "".into(),
                     });
                 }
@@ -468,7 +476,7 @@ fn refresh_assets(ui: &EditorWindow, project: &Project) {
             EditorAssetView {
                 path: name.into(),
                 size: "".into(),
-                subtitle: "Встроенный".into(),
+                subtitle: crate::i18n::message("built_in").into(),
             },
         );
     }
@@ -622,6 +630,100 @@ pub fn run(root: PathBuf) -> Result<()> {
             .into(),
     );
     refresh(&ui, &project.borrow(), 0, &draft);
+    {
+        let project = project.clone();
+        let weak = ui.as_weak();
+        ui.on_refresh_preview(move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut project = project.borrow_mut();
+                project.preview_seed = project.preview_seed.wrapping_add(1);
+                refresh_preview(&ui, &project);
+            }
+        });
+    }
+    {
+        let project = project.clone();
+        let draft = draft.clone();
+        let weak = ui.as_weak();
+        ui.on_choose_asset(move |index| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(asset) = ui.get_assets().row_data(index as usize) else {
+                return;
+            };
+            if asset.subtitle.as_str() != "" {
+                return;
+            }
+            let selected = ui.get_selected_layer();
+            if selected < 0 {
+                return;
+            }
+            if let Some(slot) = draft.borrow_mut().get_mut(3) {
+                *slot = asset.path.to_string();
+            }
+            ui.set_field_asset(asset.path);
+            if apply(
+                &mut project.borrow_mut(),
+                selected as usize,
+                &draft.borrow(),
+            )
+            .is_ok()
+            {
+                refresh_preview(&ui, &project.borrow());
+            }
+        });
+    }
+    {
+        let project = project.clone();
+        let draft = draft.clone();
+        let weak = ui.as_weak();
+        ui.on_apply_layer_color(move |color| {
+            let Some(ui) = weak.upgrade() else {
+                return false;
+            };
+            let selected = ui.get_selected_layer();
+            if selected < 0 {
+                return false;
+            }
+            if color.len() != 7
+                || !color.as_str().starts_with('#')
+                || !color.as_str()[1..].bytes().all(|c| c.is_ascii_hexdigit())
+            {
+                ui.set_status(crate::i18n::message("invalid_color").into());
+                ui.set_layer_color_invalid(true);
+                return false;
+            }
+            if let Some(slot) = draft.borrow_mut().get_mut(10) {
+                *slot = color.to_string();
+            }
+            ui.set_field_color(color);
+            ui.set_field_color_preview(parse_color(ui.get_field_color().as_str()));
+            if apply(
+                &mut project.borrow_mut(),
+                selected as usize,
+                &draft.borrow(),
+            )
+            .is_ok()
+            {
+                refresh_preview(&ui, &project.borrow());
+                true
+            } else {
+                false
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_preview_layer_color(move |color| {
+            if color.len() == 7
+                && color.as_str().starts_with('#')
+                && color.as_str()[1..].bytes().all(|c| c.is_ascii_hexdigit())
+            {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_layer_color_preview(parse_color(color.as_str()));
+                }
+            }
+        });
+    }
     let history = Rc::new(RefCell::new(History::new(Snapshot::capture(
         &project.borrow(),
         &ui,
@@ -854,6 +956,9 @@ pub fn run(root: PathBuf) -> Result<()> {
                 *slot = value.to_string();
             }
             if let Some(ui) = weak.upgrade() {
+                if index == 10 && value.as_str().starts_with('#') && value.len() == 7 {
+                    ui.set_field_color_preview(parse_color(value.as_str()));
+                }
                 let selected = ui.get_selected_layer();
                 if selected >= 0 {
                     match apply(
@@ -920,7 +1025,7 @@ pub fn run(root: PathBuf) -> Result<()> {
         let draft = draft.clone();
         let transform = transform.clone();
         let weak = ui.as_weak();
-        ui.on_update_transform(move |x, y| {
+        ui.on_update_transform(move |x, y, snap| {
             let Some(ui) = weak.upgrade() else { return };
             let Some(t) = *transform.borrow() else { return };
             let delta = (x as f64 - t.start.0, y as f64 - t.start.1);
@@ -933,6 +1038,19 @@ pub fn run(root: PathBuf) -> Result<()> {
                 TransformMode::Resize => {
                     rect[2] = (t.rect[2] + delta.0).clamp(0.02, 1.0 - t.rect[0]);
                     rect[3] = (t.rect[3] + delta.1).clamp(0.02, 1.0 - t.rect[1]);
+                }
+            }
+            if snap {
+                let quantize = |v: f64| (v * 40.0).round() / 40.0;
+                match t.mode {
+                    TransformMode::Move => {
+                        rect[0] = quantize(rect[0]).clamp(0.0, (1.0 - rect[2]).max(0.0));
+                        rect[1] = quantize(rect[1]).clamp(0.0, (1.0 - rect[3]).max(0.0));
+                    }
+                    TransformMode::Resize => {
+                        rect[2] = quantize(rect[2]).clamp(0.025, 1.0 - rect[0]);
+                        rect[3] = quantize(rect[3]).clamp(0.025, 1.0 - rect[1]);
+                    }
                 }
             }
             if let Some(layer) = project.borrow_mut().layers_mut().get_mut(t.index) {
@@ -1065,7 +1183,8 @@ pub fn run(root: PathBuf) -> Result<()> {
                         let mut history = history.borrow_mut();
                         history.record(snapshot.clone());
                         history.saved = snapshot;
-                        format!("Сохранено: {}", project.borrow().root.display())
+                        crate::i18n::message("saved_project")
+                            .replace("{path}", &project.borrow().root.display().to_string())
                     }
                     Err(e) => e.to_string(),
                 };
@@ -1204,7 +1323,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                 let message = match result {
                     Ok(()) => {
                         refresh(&ui, &project.borrow(), ui.get_selected_layer(), &draft);
-                        "Файл импортирован".to_owned()
+                        crate::i18n::message("file_imported")
                     }
                     Err(e) => e.to_string(),
                 };
@@ -1248,11 +1367,23 @@ pub fn run(root: PathBuf) -> Result<()> {
     let theme_timer = slint::Timer::default();
     if let Some(data) = theme::data_dir() {
         let current = Rc::new(RefCell::new(launcher_theme));
+        let current_language = Rc::new(Cell::new(crate::i18n::language(&data)));
+        let project = project.clone();
+        let draft = draft.clone();
         let weak = ui.as_weak();
         theme_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(300),
             move || {
+                let language = crate::i18n::language(&data);
+                if current_language.get() != language {
+                    current_language.set(language);
+                    if let Some(ui) = weak.upgrade() {
+                        ui.global::<crate::I18n>()
+                            .on_translate(crate::i18n::translator(&data));
+                        refresh(&ui, &project.borrow(), ui.get_selected_layer(), &draft);
+                    }
+                }
                 let selected = theme::load(&data);
                 if *current.borrow() != selected {
                     *current.borrow_mut() = selected.clone();

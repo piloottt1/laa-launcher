@@ -66,5 +66,13 @@
   "unsaved_hint": "В проекте есть несохранённые изменения.",
   "discard": "Не сохранять",
   "cancel": "Отмена",
-  "invalid_layer_fields": "Заверши редактирование полей слоя перед сохранением"
+  "invalid_layer_fields": "Заверши редактирование полей слоя перед сохранением",
+  "refresh_preview": "Обновить макет",
+  "choose_asset": "Выбери файл из assets/",
+  "all_versions": "Все версии",
+  "kilobytes": "КБ",
+  "built_in": "Встроенный",
+  "saved_project": "Сохранено: {path}",
+  "file_imported": "Файл импортирован",
+  "invalid_color": "Цвет должен быть в формате #RRGGBB"
 }

@@ -331,12 +331,20 @@ fn welcome() -> Result<Option<PathBuf>> {
     let theme_timer = slint::Timer::default();
     {
         let current = Rc::new(RefCell::new(selected_theme));
+        let current_language = Rc::new(RefCell::new(i18n::language(&data)));
         let weak = ui.as_weak();
         let data = data.clone();
         theme_timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(300),
             move || {
+                let language = i18n::language(&data);
+                if *current_language.borrow() != language {
+                    *current_language.borrow_mut() = language;
+                    if let Some(ui) = weak.upgrade() {
+                        ui.global::<I18n>().on_translate(i18n::translator(&data));
+                    }
+                }
                 let selected = theme::load(&data);
                 if *current.borrow() == selected {
                     return;

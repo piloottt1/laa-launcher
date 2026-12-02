@@ -66,5 +66,13 @@
   "unsaved_hint": "This project has unsaved changes.",
   "discard": "Discard",
   "cancel": "Cancel",
-  "invalid_layer_fields": "Finish editing the layer fields before saving"
+  "invalid_layer_fields": "Finish editing the layer fields before saving",
+  "refresh_preview": "Refresh preview",
+  "choose_asset": "Choose a file from assets/",
+  "all_versions": "All versions",
+  "kilobytes": "KB",
+  "built_in": "Built in",
+  "saved_project": "Saved: {path}",
+  "file_imported": "File imported",
+  "invalid_color": "Color must be #RRGGBB"
 }
