@@ -630,13 +630,8 @@ pub fn launch(
     }
     spawn_pinecone(paths, &args)
 }
-pub fn open_pinecone(
-    paths: &Paths,
-    config: &AppConfig,
-    status: impl Fn(&str, u8, Option<(u64, u64)>),
-) -> Result<()> {
-    let java = java(paths, config, 25, status)?;
-    prepare_pinecone(paths, &java, config)?;
+pub fn open_pinecone(paths: &Paths, config: &AppConfig) -> Result<()> {
+    prepare_auth(paths, config)?;
     spawn_pinecone(
         paths,
         &[

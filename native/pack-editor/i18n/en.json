@@ -61,5 +61,10 @@
   "import_running": "Import is already running",
   "preparing_frames": "Preparing frames…",
   "frames_imported": "Frames imported",
-  "missing_profile": "This folder has no profile.json"
+  "missing_profile": "This folder has no profile.json",
+  "unsaved_title": "Save changes?",
+  "unsaved_hint": "This project has unsaved changes.",
+  "discard": "Discard",
+  "cancel": "Cancel",
+  "invalid_layer_fields": "Finish editing the layer fields before saving"
 }

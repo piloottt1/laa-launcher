@@ -945,14 +945,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let paths = paths.clone();
-        ui.on_save_settings(move |nick: SharedString, memory, ely, english| {
+        let weak = ui.as_weak();
+        let english = english.clone();
+        ui.on_save_settings(move |nick: SharedString, memory, ely, is_english| {
             let value = Settings {
                 nick: nick.to_string(),
                 memory_mb: ((memory / 1024).clamp(2, 16) * 1024) as u32,
                 auth_mode: if ely { "ely" } else { "offline" }.into(),
-                language: if english { "en" } else { "ru" }.into(),
+                language: if is_english { "en" } else { "ru" }.into(),
             };
-            let _ = core::save_settings(&paths, &value);
+            let result = core::save_settings(&paths, &value).and_then(|_| {
+                if value.auth_mode == "offline" && core::valid_nick(&value.nick) {
+                    core::ensure_offline_account(&paths, &value.nick)?;
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                report_error(
+                    &weak,
+                    &paths,
+                    &english,
+                    core::error_message(&paths, language(&english), &error),
+                );
+            }
         });
     }
     {
@@ -1293,22 +1308,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let paths = paths.clone();
             let config = config.clone();
             let english = english.clone();
-            thread::spawn(move || {
-                match core::open_pinecone(&paths, &config, |key, major, progress| {
-                    java_status(&weak, &paths, &english, key, major, progress);
-                }) {
-                    Ok(()) => report(
-                        &weak,
-                        core::tr(&paths, language(&english), "ready", &[]),
-                        false,
-                    ),
-                    Err(e) => report_error(
-                        &weak,
-                        &paths,
-                        &english,
-                        core::error_message(&paths, language(&english), &e),
-                    ),
-                }
+            thread::spawn(move || match core::open_pinecone(&paths, &config) {
+                Ok(()) => report(
+                    &weak,
+                    core::tr(&paths, language(&english), "ready", &[]),
+                    false,
+                ),
+                Err(e) => report_error(
+                    &weak,
+                    &paths,
+                    &english,
+                    core::error_message(&paths, language(&english), &e),
+                ),
             });
         });
     }

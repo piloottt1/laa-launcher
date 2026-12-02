@@ -38,7 +38,7 @@ cargo test --workspace --manifest-path native/Cargo.toml --locked
 cargo build --workspace --manifest-path native/Cargo.toml --locked
 ```
 
-Для портативного архива нужен PineconeMC для целевой системы в `vendor/pinecone`:
+Для портативного архива нужен [релизный PineconeMC нашего форка](https://github.com/piloottt1/laa-pinecone/actions/workflows/build.yml) для целевой системы в `vendor/pinecone`. Проверь, что его справка `--help` содержит `--laa-login`, `--profile-id` и `--quiet-launch`: обычный PineconeMC не поддерживает прямой вход Ely.by из LAA Launcher.
 
 ```sh
 python native/scripts/package.py --vendor-root vendor --output release
