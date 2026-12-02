@@ -531,22 +531,37 @@ pub fn ensure_offline_account(paths: &Paths, nick: &str) -> Result<String> {
         bail!("invalidAccounts");
     }
     let accounts = list["accounts"].as_array_mut().unwrap();
-    if let Some(account) = accounts
+    if let Some(index) = accounts
         .iter()
-        .find(|a| a["type"] == "Offline" && a["profile"]["name"] == nick)
+        .position(|a| a["type"] == "Offline" && a["profile"]["name"] == nick)
     {
-        return account["profile"]["id"]
+        let id = accounts[index]["profile"]["id"]
             .as_str()
             .map(str::to_owned)
-            .context("invalidAccounts");
+            .context("invalidAccounts")?;
+        if accounts[index]["active"] != true
+            || accounts
+                .iter()
+                .enumerate()
+                .any(|(i, account)| i != index && account["active"] == true)
+        {
+            for account in accounts.iter_mut() {
+                account["active"] = json!(false);
+            }
+            accounts[index]["active"] = json!(true);
+            atomic_json(&file, &list)?;
+        }
+        return Ok(id);
     }
     let mut hash = md5::compute(format!("OfflinePlayer:{nick}")).0;
     hash[6] = (hash[6] & 0x0f) | 0x30;
     hash[8] = (hash[8] & 0x3f) | 0x80;
     let id = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let iat = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let active = !accounts.iter().any(|a| a["active"] == true);
-    accounts.push(json!({"type":"Offline","ygg":{"token":"0","iat":iat,"extra":{"userName":nick,"clientToken":uuid::Uuid::new_v4().simple().to_string()}},"profile":{"id":id,"name":nick,"skin":{"id":"","url":"","variant":""},"capes":[]},"active":active}));
+    for account in accounts.iter_mut() {
+        account["active"] = json!(false);
+    }
+    accounts.push(json!({"type":"Offline","ygg":{"token":"0","iat":iat,"extra":{"userName":nick,"clientToken":uuid::Uuid::new_v4().simple().to_string()}},"profile":{"id":id,"name":nick,"skin":{"id":"","url":"","variant":""},"capes":[]},"active":true}));
     atomic_json(&file, &list)?;
     Ok(id)
 }
@@ -720,6 +735,9 @@ mod tests {
             "translations":{}
         }))?;
         assert_eq!(ensure_offline_account(&paths, "SameNick")?, "offline-id");
+        let accounts: Value = serde_json::from_slice(&fs::read(paths.data.join("accounts.json"))?)?;
+        assert_eq!(accounts["accounts"][0]["active"], true);
+        assert_eq!(accounts["accounts"][1]["active"], false);
         assert_eq!(
             ely_account_profile(&paths, &config)?,
             ("SameNick".into(), "ely-id".into())

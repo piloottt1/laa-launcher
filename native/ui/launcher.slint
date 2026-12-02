@@ -116,6 +116,25 @@ export component AppWindow inherits Window {
     callback dismiss-activity();
     callback auth-mode-changed(bool);
     callback media-tick();
+    forward-focus: page-focus;
+    page-focus := FocusScope {
+        width: parent.width; height: parent.height;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if root.login-open { root.cancel-login(); }
+                else if root.activity-open { root.dismiss-activity(); }
+                else if root.accent-modal-open {
+                    root.ignore-pack-color = root.saved-ignore-pack-color;
+                    root.accent-modal-open = false;
+                }
+                else if root.settings-open {
+                    root.settings-open = false;
+                    root.save-settings(root.nickname, root.memory-mb, root.ely-mode, root.english);
+                }
+                return accept;
+            }
+            return reject;
+        }
     Timer { interval: 16ms; running: root.activity-open && !root.activity-error; triggered => { root.spinner-step = Math.mod(root.spinner-step + 1, 60); } }
     Timer { interval: 50ms; running: root.has-media && !root.settings-open; triggered => { root.media-tick(); } }
 
@@ -131,7 +150,7 @@ export component AppWindow inherits Window {
         x: 0px * root.k; y: 0px * root.k; width: canvas.width; height: 78px * root.k; background: transparent;
         WindowMoveArea {
             Rectangle { x: 18px * root.k; y: 14px * root.k; width: 51px * root.k; height: 51px * root.k; border-radius: 12px * root.k; background: root.accent-is-default ? @linear-gradient(160deg, #005200, #00bf13) : @linear-gradient(160deg, root.accent-color.darker(68%), root.accent-color.darker(12%)); clip: true;
-                drop-shadow-offset-y: 6px * root.k; drop-shadow-blur: 18px * root.k; drop-shadow-color: #00400688;
+                drop-shadow-offset-y: 6px * root.k; drop-shadow-blur: 18px * root.k; drop-shadow-color: #00000088;
                 Image { width: parent.width; height: parent.height; source: @image-url("assets/laa-mark.png"); image-fit: contain; image-rendering: smooth; }
             }
             Text { x: 82px * root.k; y: 26px * root.k; text: "LAA Launcher"; color: white; font-family: "Unbounded"; font-weight: 700; font-size: 21px * root.k; letter-spacing: -0.8px * root.k; }
@@ -206,6 +225,7 @@ export component AppWindow inherits Window {
         x: 0px; y: -canvas.height; width: canvas.width; height: canvas.height;
         background: root.accent-is-default ? @linear-gradient(145deg, #173624 0%, #13291c 70%, #0d2115 100%) : @linear-gradient(145deg, root.accent-color.darker(70%) 0%, root.accent-color.darker(78%) 70%, root.accent-color.darker(85%) 100%);
         TouchArea { width: parent.width; height: parent.height; }
+        WindowMoveArea { x: 0px; y: 0px; width: parent.width - 90px * root.k; height: 114px * root.k; }
         Text { x: (parent.width - 560px * root.k) / 2; y: 44px * root.k; text: tr.parameters; color: root.accent-soft-color; font-size: 10px * root.k; font-weight: 800; }
         Text { x: (parent.width - 560px * root.k) / 2; y: 65px * root.k; text: tr.settings; color: white; font-family: "Unbounded"; font-size: 27px * root.k; font-weight: 700; }
         Rectangle { x: parent.width - 72px * root.k; y: 24px * root.k; width: 48px * root.k; height: 48px * root.k; border-radius: 10px * root.k; background: close-hit.has-hover ? root.accent-color.darker(30%) : transparent;
@@ -287,7 +307,7 @@ export component AppWindow inherits Window {
             x: (parent.width - 420px * root.k) / 2; y: (parent.height - 530px * root.k) / 2;
             width: 420px * root.k; height: 530px * root.k; border-radius: 17px * root.k;
             border-width: 1px * root.k; border-color: root.accent-soft-color; background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
-            drop-shadow-offset-y: 22px * root.k; drop-shadow-blur: 70px * root.k; drop-shadow-color: #001405a0;
+            drop-shadow-offset-y: 22px * root.k; drop-shadow-blur: 70px * root.k; drop-shadow-color: #000000a0;
             Text { x: 24px * root.k; y: 20px * root.k; text: tr.accent-color-label; color: white; font-family: "Unbounded"; font-size: 18px * root.k; font-weight: 600; }
             Text { x: 24px * root.k; y: 56px * root.k; width: parent.width - 48px * root.k; text: tr.accent-hint; color: root.accent-is-default ? #a8c9aa : root.accent-soft-color; font-size: 11px * root.k; wrap: word-wrap; }
             color-square := Rectangle { x: 24px * root.k; y: 88px * root.k; width: parent.width - 48px * root.k; height: 160px * root.k; border-radius: 9px * root.k; clip: true; background: root.picker-base-color;
@@ -336,9 +356,9 @@ export component AppWindow inherits Window {
                 + (activity-note ? (activity-has-progress ? 30px : 23px) : 0px) * root.k + 20px * root.k;
             border-radius: 16px * root.k; border-width: 1px * root.k; border-color: root.accent-soft-color;
             background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
-            drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #001405a0;
+            drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #000000a0;
             if !activity-error: Image { x: (parent.width - 23px * root.k) / 2; y: 18px * root.k; width: 23px * root.k; height: 23px * root.k;
-                source: @image-url("assets/spinner.svg"); transform-rotation: root.spinner-step * 6deg;
+                source: @image-url("assets/spinner.svg"); colorize: root.accent-soft-color; transform-rotation: root.spinner-step * 6deg;
             }
             if activity-error: Rectangle { x: (parent.width - 23px * root.k) / 2; y: 18px * root.k; width: 23px * root.k; height: 23px * root.k;
                 border-radius: 13px * root.k; border-width: 3px * root.k; border-color: #ff8b78; background: transparent;
@@ -369,14 +389,15 @@ export component AppWindow inherits Window {
             width: 380px * root.k; height: self.card-height;
             border-radius: 16px * root.k; border-width: 1px * root.k; border-color: root.accent-soft-color;
             background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
-            drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #001405a0;
+            drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #000000a0;
             Text { x: 24px * root.k; y: 24px * root.k; width: parent.width - 48px * root.k; text: tr.login-title; color: white; font-family: "Unbounded"; font-size: 17px * root.k; font-weight: 600; horizontal-alignment: center; }
             Text { x: 24px * root.k; y: 72px * root.k; width: parent.width - 48px * root.k; text: root.login-code == "" ? root.login-status : tr.login-instruction; color: root.accent-is-default ? #d7f1d7 : white; font-size: 12px * root.k; horizontal-alignment: center; wrap: word-wrap; }
             Text { x: 24px * root.k; y: 113px * root.k; width: parent.width - 48px * root.k; text: root.login-code; color: root.accent-soft-color; font-family: "Unbounded"; font-size: 28px * root.k; font-weight: 700; horizontal-alignment: center; }
-            if root.login-code != "": DarkButton { zoom: root.k; x: 35px * root.k; y: 165px * root.k; width: parent.width - 70px * root.k; height: 42px * root.k; selected-color: root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); outlined: true; label: tr.login-open-browser; clicked => { root.open-login-url(); } }
+            if root.login-code != "": DarkButton { zoom: root.k; x: 35px * root.k; y: 165px * root.k; width: parent.width - 70px * root.k; height: 42px * root.k; active: true; selected-color: root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); outline-color: root.accent-soft-color; outlined: true; label: tr.login-open-browser; clicked => { root.open-login-url(); } }
             if root.login-code != "": DarkButton { zoom: root.k; x: 35px * root.k; y: 220px * root.k; width: parent.width - 70px * root.k; height: 36px * root.k; idle-color: root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); label: root.login-code-copied ? tr.login-code-copied : tr.login-copy-code; clicked => { root.copy-login-code(); } }
             DarkButton { zoom: root.k; x: 35px * root.k; y: root.login-code == "" ? 112px * root.k : 271px * root.k; width: parent.width - 70px * root.k; height: 36px * root.k; idle-color: root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); label: tr.login-cancel; clicked => { root.cancel-login(); } }
         }
+    }
     }
     }
 }

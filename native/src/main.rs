@@ -884,6 +884,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.on_language_changed(move |enabled| {
             english.store(enabled, Ordering::Relaxed);
             if let Some(ui) = weak.upgrade() {
+                let mut settings = core::settings(&paths);
+                settings.language = if enabled { "en" } else { "ru" }.into();
+                let _ = core::save_settings(&paths, &settings);
                 apply_texts(&ui, &paths);
                 if !ui.get_busy() {
                     ui.set_status(auth_status(&ui, &paths).into());
