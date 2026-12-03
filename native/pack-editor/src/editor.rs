@@ -1,5 +1,5 @@
+use crate::appearance;
 use crate::logo;
-use crate::template;
 use crate::theme;
 use crate::{
     EditorAssetView, EditorLayerView, EditorSceneView, EditorTranslationView, EditorWindow,
@@ -192,8 +192,24 @@ impl Project {
             .as_array_mut()
             .unwrap()
     }
-    fn text_key(&self, layer: &Value) -> String {
-        layer["textKey"].as_str().unwrap_or("").to_owned()
+    fn uses_translation(&self, key: &str) -> bool {
+        let token = format!("{{text:{key}}}");
+        self.scenes().iter().any(|scene| {
+            scene["layers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|layer| {
+                    layer["source"]
+                        .as_str()
+                        .is_some_and(|source| source.contains(&token))
+                        || layer["asset"].as_str().is_some_and(|asset| {
+                            asset.ends_with(".svg")
+                                && fs::read_to_string(self.root.join("assets").join(asset))
+                                    .is_ok_and(|source| source.contains(&token))
+                        })
+                })
+        })
     }
     fn save(&self) -> Result<()> {
         for (path, value) in [
@@ -252,8 +268,7 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0) as f32
             };
-            let kind = layer["type"].as_str().unwrap_or("text");
-            let text_key = project.text_key(layer);
+            let kind = layer["type"].as_str().unwrap_or("svg");
             let values = std::collections::HashMap::from([
                 (
                     "version",
@@ -282,35 +297,44 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                         .collect()
                 })
                 .unwrap_or_default();
-            let source = if text_key.starts_with('{') {
-                text_key.as_str()
-            } else {
-                project.ru[&text_key].as_str().unwrap_or("")
-            };
-            let text = template::render(source, &translations, &values, project.preview_seed);
             let image_asset = if matches!(kind, "gif" | "video") {
                 layer["frames"][0].as_str()
             } else {
                 layer["asset"].as_str()
             };
-            let image = image_asset
-                .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
-                .and_then(|p| {
-                    slint::Image::load_from_path(&project.root.join("assets").join(p)).ok()
+            let image = if kind == "svg" {
+                let source = layer["source"].as_str().map(str::to_owned).or_else(|| {
+                    image_asset
+                        .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
+                        .and_then(|p| fs::read_to_string(project.root.join("assets").join(p)).ok())
+                });
+                source.and_then(|source| {
+                    appearance::load_svg(
+                        &source,
+                        &project.root.join("assets"),
+                        ui.get_theme_accent(),
+                        appearance::soft_color(ui.get_theme_accent()),
+                        &translations,
+                        &values,
+                        project.preview_seed,
+                    )
                 })
-                .unwrap_or_default();
+            } else {
+                image_asset
+                    .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
+                    .and_then(|p| {
+                        slint::Image::load_from_path(&project.root.join("assets").join(p)).ok()
+                    })
+            }
+            .unwrap_or_default();
             EditorLayerView {
                 id: layer["id"].as_str().unwrap_or("").into(),
                 kind: kind.into(),
-                text: text.into(),
                 picture: image,
                 x: num(0),
                 y: num(1),
                 w: num(2),
                 h: num(3),
-                size: layer["size"].as_f64().unwrap_or(42.0) as f32,
-                color: parse_color(layer["color"].as_str().unwrap_or("#ffffff")),
-                font: layer["font"].as_str().unwrap_or("Unbounded").into(),
                 opacity: layer["opacity"].as_f64().unwrap_or(1.0) as f32,
             }
         })
@@ -333,37 +357,39 @@ fn refresh_layer_fields(
                 .map(Value::to_string)
                 .unwrap_or_default()
         };
-        let key = project.text_key(layer);
+        let source = layer["source"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| {
+                layer["asset"]
+                    .as_str()
+                    .filter(|p| p.ends_with(".svg"))
+                    .and_then(|p| fs::read_to_string(project.root.join("assets").join(p)).ok())
+            })
+            .unwrap_or_default();
         vec![
             layer["id"].as_str().unwrap_or("").to_owned(),
             layer["type"].as_str().unwrap_or("").to_owned(),
-            key.clone(),
             layer["asset"].as_str().unwrap_or("").to_owned(),
             coordinate(0),
             coordinate(1),
             coordinate(2),
             coordinate(3),
-            layer["size"].as_f64().unwrap_or(42.0).to_string(),
-            layer["font"].as_str().unwrap_or("Unbounded").to_owned(),
-            layer["color"].as_str().unwrap_or("#ffffff").to_owned(),
             layer["opacity"].as_f64().unwrap_or(1.0).to_string(),
+            source,
         ]
     } else {
-        vec![String::new(); 12]
+        vec![String::new(); 9]
     };
     ui.set_field_id(fields[0].clone().into());
     ui.set_field_type(fields[1].clone().into());
-    ui.set_field_key(fields[2].clone().into());
-    ui.set_field_asset(fields[3].clone().into());
-    ui.set_field_x(fields[4].clone().into());
-    ui.set_field_y(fields[5].clone().into());
-    ui.set_field_w(fields[6].clone().into());
-    ui.set_field_h(fields[7].clone().into());
-    ui.set_field_size(fields[8].clone().into());
-    ui.set_field_font(fields[9].clone().into());
-    ui.set_field_color(fields[10].clone().into());
-    ui.set_field_color_preview(parse_color(&fields[10]));
-    ui.set_field_opacity(fields[11].clone().into());
+    ui.set_field_asset(fields[2].clone().into());
+    ui.set_field_x(fields[3].clone().into());
+    ui.set_field_y(fields[4].clone().into());
+    ui.set_field_w(fields[5].clone().into());
+    ui.set_field_h(fields[6].clone().into());
+    ui.set_field_opacity(fields[7].clone().into());
+    ui.set_field_svg_source(fields[8].clone().into());
     *draft.borrow_mut() = fields;
 }
 
@@ -484,12 +510,11 @@ fn refresh_assets(ui: &EditorWindow, project: &Project) {
 }
 
 fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()> {
-    if fields.len() != 12 {
+    if fields.len() != 9 {
         bail!("Missing fields");
     }
     let id = fields[0].trim();
     let kind = fields[1].trim();
-    let key = fields[2].trim();
     if id.is_empty()
         || project
             .layers()
@@ -499,35 +524,31 @@ fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()
     {
         bail!("Layer ID must be unique");
     }
-    if !matches!(kind, "image" | "text" | "gif" | "video") {
+    if !matches!(kind, "svg" | "gif" | "video") {
         bail!("Unknown layer type");
     }
-    if kind == "text" && key.is_empty() {
-        bail!("Text key is required");
-    }
     let mut rect = Vec::new();
-    for field in &fields[4..8] {
+    for field in &fields[3..7] {
         let n = field.parse::<f64>()?;
         if !n.is_finite() || !(0.0..=1.0).contains(&n) {
             bail!("Coordinates must be between 0 and 1");
         }
         rect.push(n);
     }
-    let size = fields[8].parse::<f64>()?;
-    let opacity = fields[11].parse::<f64>()?;
-    if !(8.0..=120.0).contains(&size) || !(0.0..=1.0).contains(&opacity) {
-        bail!("Size/opacity out of range");
+    let opacity = fields[7].parse::<f64>()?;
+    if !(0.0..=1.0).contains(&opacity) {
+        bail!("Opacity out of range");
     }
-    if fields[10].len() != 7
-        || !fields[10].starts_with('#')
-        || !fields[10][1..].bytes().all(|c| c.is_ascii_hexdigit())
-    {
-        bail!("Color must be #RRGGBB");
-    }
-    if !fields[3].is_empty()
-        && (fields[3].contains("..") || fields[3].contains('\\') || fields[3].starts_with('/'))
+    if !fields[2].is_empty()
+        && (fields[2].contains("..") || fields[2].contains('\\') || fields[2].starts_with('/'))
     {
         bail!("Invalid asset path");
+    }
+    if kind == "svg" && !fields[2].is_empty() && !fields[2].to_ascii_lowercase().ends_with(".svg") {
+        bail!("SVG layer needs an .svg asset");
+    }
+    if kind == "svg" && fields[8].len() > 256 * 1024 {
+        bail!("SVG source is too large");
     }
     let layer = project
         .layers_mut()
@@ -536,15 +557,14 @@ fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()
     layer["id"] = json!(id);
     layer["type"] = json!(kind);
     layer["rect"] = json!(rect);
-    layer["size"] = json!(size);
-    layer["font"] = json!(fields[9]);
-    layer["color"] = json!(fields[10]);
     layer["opacity"] = json!(opacity);
-    if !fields[3].is_empty() {
-        layer["asset"] = json!(fields[3]);
+    if !fields[2].is_empty() {
+        layer["asset"] = json!(fields[2]);
     }
-    if kind == "text" {
-        layer["textKey"] = json!(key);
+    if kind == "svg" && !fields[8].is_empty() {
+        layer["source"] = json!(fields[8]);
+    } else if kind == "svg" {
+        layer.as_object_mut().unwrap().remove("source");
     }
     Ok(())
 }
@@ -558,6 +578,7 @@ pub fn run(root: PathBuf) -> Result<()> {
         Rc::new(RefCell::new(None));
     let ui = EditorWindow::new()?;
     if let Some(data) = theme::data_dir() {
+        crate::i18n::refresh_async(&data);
         ui.global::<crate::I18n>()
             .on_translate(crate::i18n::translator(&data));
     }
@@ -650,6 +671,10 @@ pub fn run(root: PathBuf) -> Result<()> {
             let Some(asset) = ui.get_assets().row_data(index as usize) else {
                 return;
             };
+            if !asset.path.to_ascii_lowercase().ends_with(".svg") {
+                ui.set_status(crate::i18n::message("choose_svg_asset").into());
+                return;
+            }
             if asset.subtitle.as_str() != "" {
                 return;
             }
@@ -657,8 +682,14 @@ pub fn run(root: PathBuf) -> Result<()> {
             if selected < 0 {
                 return;
             }
-            if let Some(slot) = draft.borrow_mut().get_mut(3) {
+            if let Some(slot) = draft.borrow_mut().get_mut(2) {
                 *slot = asset.path.to_string();
+            }
+            if asset.path.ends_with(".svg") {
+                if let Some(slot) = draft.borrow_mut().get_mut(8) {
+                    slot.clear();
+                }
+                ui.set_field_svg_source("".into());
             }
             ui.set_field_asset(asset.path);
             if apply(
@@ -669,58 +700,6 @@ pub fn run(root: PathBuf) -> Result<()> {
             .is_ok()
             {
                 refresh_preview(&ui, &project.borrow());
-            }
-        });
-    }
-    {
-        let project = project.clone();
-        let draft = draft.clone();
-        let weak = ui.as_weak();
-        ui.on_apply_layer_color(move |color| {
-            let Some(ui) = weak.upgrade() else {
-                return false;
-            };
-            let selected = ui.get_selected_layer();
-            if selected < 0 {
-                return false;
-            }
-            if color.len() != 7
-                || !color.as_str().starts_with('#')
-                || !color.as_str()[1..].bytes().all(|c| c.is_ascii_hexdigit())
-            {
-                ui.set_status(crate::i18n::message("invalid_color").into());
-                ui.set_layer_color_invalid(true);
-                return false;
-            }
-            if let Some(slot) = draft.borrow_mut().get_mut(10) {
-                *slot = color.to_string();
-            }
-            ui.set_field_color(color);
-            ui.set_field_color_preview(parse_color(ui.get_field_color().as_str()));
-            if apply(
-                &mut project.borrow_mut(),
-                selected as usize,
-                &draft.borrow(),
-            )
-            .is_ok()
-            {
-                refresh_preview(&ui, &project.borrow());
-                true
-            } else {
-                false
-            }
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        ui.on_preview_layer_color(move |color| {
-            if color.len() == 7
-                && color.as_str().starts_with('#')
-                && color.as_str()[1..].bytes().all(|c| c.is_ascii_hexdigit())
-            {
-                if let Some(ui) = weak.upgrade() {
-                    ui.set_layer_color_preview(parse_color(color.as_str()));
-                }
             }
         });
     }
@@ -820,14 +799,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                 if let Some(key) =
                     translation_keys(&project).get(ui.get_selected_translation() as usize)
                 {
-                    let used = project.scenes().iter().any(|scene| {
-                        scene["layers"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .any(|layer| layer["textKey"] == key.as_str())
-                    }) || project.profile["nameKey"] == key.as_str();
-                    if used {
+                    if project.uses_translation(key) || project.profile["nameKey"] == key.as_str() {
                         ui.set_status(crate::i18n::message("key_in_use").into());
                         return;
                     }
@@ -875,6 +847,10 @@ pub fn run(root: PathBuf) -> Result<()> {
                 if key == old {
                     return;
                 }
+                if project.uses_translation(&old) {
+                    ui.set_status(crate::i18n::message("key_in_use").into());
+                    return;
+                }
                 let ru = project
                     .ru
                     .as_object_mut()
@@ -889,13 +865,6 @@ pub fn run(root: PathBuf) -> Result<()> {
                     .unwrap_or(json!(""));
                 project.ru[key] = ru;
                 project.en[key] = en;
-                for scene in project.scenes_mut() {
-                    for layer in scene["layers"].as_array_mut().into_iter().flatten() {
-                        if layer["textKey"] == old {
-                            layer["textKey"] = json!(key);
-                        }
-                    }
-                }
                 if project.profile["nameKey"] == old {
                     project.profile["nameKey"] = json!(key);
                 }
@@ -918,6 +887,7 @@ pub fn run(root: PathBuf) -> Result<()> {
         });
     }
     {
+        let project = project.clone();
         let weak = ui.as_weak();
         ui.on_accent_edited(move |value| {
             if value.len() == 7
@@ -930,6 +900,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                         .map(|data| theme::load(&data))
                         .unwrap_or_default();
                     display_theme(&ui, &selected);
+                    refresh_preview(&ui, &project.borrow());
                 }
             }
         });
@@ -956,9 +927,6 @@ pub fn run(root: PathBuf) -> Result<()> {
                 *slot = value.to_string();
             }
             if let Some(ui) = weak.upgrade() {
-                if index == 10 && value.as_str().starts_with('#') && value.len() == 7 {
-                    ui.set_field_color_preview(parse_color(value.as_str()));
-                }
                 let selected = ui.get_selected_layer();
                 if selected >= 0 {
                     match apply(
@@ -1070,7 +1038,7 @@ pub fn run(root: PathBuf) -> Result<()> {
             ui.set_field_w(values[2].clone().into());
             ui.set_field_h(values[3].clone().into());
             for (i, value) in values.into_iter().enumerate() {
-                if let Some(slot) = draft.borrow_mut().get_mut(i + 4) {
+                if let Some(slot) = draft.borrow_mut().get_mut(i + 3) {
                     *slot = value;
                 }
             }
@@ -1090,11 +1058,9 @@ pub fn run(root: PathBuf) -> Result<()> {
             if let Some(ui) = weak.upgrade() {
                 let mut project = project.borrow_mut();
                 let id = format!("layer-{}", project.layers().len()+1);
-                let mut layer = json!({"id":id,"type":kind.as_str(),"rect":[0.1,0.3,0.8,0.3],"z":project.layers().len(),"opacity":1.0,"font":"Unbounded","size":42,"color":"#ffffff"});
-                if kind == "image" { layer["asset"] = json!(""); }
-                else {
-                    layer["textKey"] = json!(id);
-                    project.ru[&id] = json!(""); project.en[&id] = json!("");
+                let mut layer = json!({"id":id,"type":kind.as_str(),"rect":[0.1,0.3,0.8,0.3],"z":project.layers().len(),"opacity":1.0});
+                if kind == "svg" {
+                    layer["source"] = json!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"300\" viewBox=\"0 0 800 300\"><rect width=\"800\" height=\"300\" rx=\"24\" fill=\"{accentDark}\"/></svg>");
                 }
                 project.layers_mut().push(layer);
                 let index = project.layers().len() as i32 - 1;
@@ -1315,8 +1281,12 @@ pub fn run(root: PathBuf) -> Result<()> {
                         if let Some(layer) = project.layers_mut().get_mut(selected) {
                             layer["font"] = json!(family);
                         }
-                    } else if let Some(layer) = project.layers_mut().get_mut(selected) {
-                        layer["asset"] = json!(name.to_string_lossy());
+                    } else if ext == "svg" {
+                        if let Some(layer) = project.layers_mut().get_mut(selected) {
+                            layer["type"] = json!("svg");
+                            layer.as_object_mut().unwrap().remove("source");
+                            layer["asset"] = json!(name.to_string_lossy());
+                        }
                     }
                     Ok(())
                 })();
@@ -1368,6 +1338,7 @@ pub fn run(root: PathBuf) -> Result<()> {
     if let Some(data) = theme::data_dir() {
         let current = Rc::new(RefCell::new(launcher_theme));
         let current_language = Rc::new(Cell::new(crate::i18n::language(&data)));
+        let current_revision = Rc::new(Cell::new(crate::i18n::revision()));
         let project = project.clone();
         let draft = draft.clone();
         let weak = ui.as_weak();
@@ -1376,8 +1347,10 @@ pub fn run(root: PathBuf) -> Result<()> {
             Duration::from_millis(300),
             move || {
                 let language = crate::i18n::language(&data);
-                if current_language.get() != language {
+                let revision = crate::i18n::revision();
+                if current_language.get() != language || current_revision.get() != revision {
                     current_language.set(language);
+                    current_revision.set(revision);
                     if let Some(ui) = weak.upgrade() {
                         ui.global::<crate::I18n>()
                             .on_translate(crate::i18n::translator(&data));
@@ -1389,6 +1362,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                     *current.borrow_mut() = selected.clone();
                     if let Some(ui) = weak.upgrade() {
                         display_theme(&ui, &selected);
+                        refresh_preview(&ui, &project.borrow());
                     }
                 }
             },

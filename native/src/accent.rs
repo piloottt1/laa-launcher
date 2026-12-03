@@ -95,18 +95,6 @@ pub fn color(pack: &Pack, choice: &str) -> Color {
     )
 }
 
-pub fn soft_color(color: Color, default_green: bool) -> Color {
-    if default_green {
-        return Color::from_rgb_u8(184, 237, 133);
-    }
-    let blend = |value: u8| (value as f32 * 0.3 + 255.0 * 0.7) as u8;
-    Color::from_rgb_u8(
-        blend(color.red()),
-        blend(color.green()),
-        blend(color.blue()),
-    )
-}
-
 pub fn save(paths: &Paths, choice: &str, ignore_pack_color: bool) -> Result<()> {
     if parse(choice).is_none() {
         bail!("accentInvalid");
