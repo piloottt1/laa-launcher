@@ -2,7 +2,8 @@ import "assets/Manrope.ttf";
 import "assets/Unbounded.ttf";
 
 export struct PackView { id: string, name: string, subtitle: string, description: string, version: string, installed-version: string, installed: bool }
-export struct CardLayer { kind: string, text: string, picture: image, font: string, font-size: float, color: color, x: float, y: float, w: float, h: float, opacity: float }
+export struct CardLayer { picture: image, x: float, y: float, w: float, h: float, opacity: float }
+export struct AccentPreset { hex: string, color: color }
 export struct Texts {
     packs: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
     not-installed: string, nickname: string, nickname-placeholder: string,
@@ -60,6 +61,7 @@ export component AppWindow inherits Window {
     background: #005b0c;
     default-font-family: "Manrope";
     in property <[PackView]> packs;
+    in property <[AccentPreset]> accent-presets;
     in-out property <int> selected-index: 0;
     in-out property <string> nickname: "";
     in-out property <int> memory-mb: 6144;
@@ -207,8 +209,7 @@ export component AppWindow inherits Window {
             x: parent.width * layer.x; y: parent.height * layer.y;
             width: parent.width * layer.w; height: parent.height * layer.h;
             background: transparent; opacity: layer.opacity;
-            if layer.kind == "image": Image { width: parent.width; height: parent.height; source: layer.picture; image-fit: cover; }
-            if layer.kind == "text": Text { width: parent.width; height: parent.height; text: layer.text; color: layer.color; font-family: layer.font; font-size: layer.font-size * root.k * 1px; wrap: word-wrap; vertical-alignment: center; }
+            Image { width: parent.width; height: parent.height; source: layer.picture; image-fit: cover; }
         }
     }
     Rectangle {
@@ -320,11 +321,11 @@ export component AppWindow inherits Window {
                 Rectangle { x: Math.max(0px, Math.min(parent.width - 6px * root.k, parent.width * root.picker-hue - 3px * root.k)); width: 6px * root.k; height: parent.height; border-radius: 3px * root.k; background: white; border-width: 1px * root.k; border-color: #101c12; }
                 hue-hit := TouchArea { mouse-cursor: pointer; clicked => { root.accent-pick-hue(hue-hit.mouse-x / hue-strip.width); } moved => { if hue-hit.pressed { root.accent-pick-hue(hue-hit.mouse-x / hue-strip.width); } } }
             }
-            for preset[index] in ["#0B7229", "#236A9A", "#694A90", "#9A6B25", "#95435E"]: Rectangle {
-                x: (24px + index * 84px) * root.k; y: 297px * root.k; width: 34px * root.k; height: 34px * root.k; border-radius: 17px * root.k;
-                background: index == 0 ? #0b7229 : index == 1 ? #236a9a : index == 2 ? #694a90 : index == 3 ? #9a6b25 : #95435e;
-                border-width: root.accent-draft == preset ? 3px * root.k : 1px * root.k; border-color: root.accent-draft == preset ? white : #b2d5b277;
-                TouchArea { mouse-cursor: pointer; clicked => { root.ignore-pack-color = true; root.accent-draft = preset; root.accent-preview(preset); } }
+            for preset[index] in root.accent-presets: Rectangle {
+                x: 24px * root.k + (root.accent-presets.length > 1 ? index * (parent.width - 82px * root.k) / (root.accent-presets.length - 1) : 0px); y: 297px * root.k; width: 34px * root.k; height: 34px * root.k; border-radius: 17px * root.k;
+                background: preset.color;
+                border-width: root.accent-draft == preset.hex ? 3px * root.k : 1px * root.k; border-color: root.accent-draft == preset.hex ? white : #b2d5b277;
+                TouchArea { mouse-cursor: pointer; clicked => { root.ignore-pack-color = true; root.accent-draft = preset.hex; root.accent-preview(preset.hex); } }
             }
             Rectangle { x: 24px * root.k; y: 346px * root.k; width: parent.width - 48px * root.k; height: 40px * root.k; border-radius: 8px * root.k; background: root.accent-preview-color;
                 Text { x: 13px * root.k; text: root.accent-draft; color: white; font-size: 12px * root.k; font-weight: 800; vertical-alignment: center; }

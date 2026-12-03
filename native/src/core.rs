@@ -16,7 +16,11 @@ pub struct AppConfig {
     pub ely_client_id: String,
     pub discord_url: String,
     pub java_api_url: String,
+    #[serde(default)]
+    pub accent_presets: Vec<String>,
     pub translations: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub editor_translations: std::collections::HashMap<String, String>,
     pub ui_scale: Option<f32>,
 }
 impl AppConfig {
@@ -24,6 +28,11 @@ impl AppConfig {
         let file = paths.config_dir().join("launcher.json");
         let value: Self =
             serde_json::from_slice(&fs::read(file).context("missingLauncherConfig")?)?;
+        value.validate()?;
+        Ok(value)
+    }
+    fn validate(&self) -> Result<()> {
+        let value = self;
         if !value.catalog_url.starts_with("https://")
             || value.ely_client_id.is_empty()
             || !value.discord_url.starts_with("https://")
@@ -31,10 +40,39 @@ impl AppConfig {
             || !value.java_api_url.contains("{major}")
             || !value.ui_scale.unwrap_or(1.0).is_finite()
             || !(0.8..=2.5).contains(&value.ui_scale.unwrap_or(1.0))
+            || value.accent_presets.is_empty()
+            || value.accent_presets.len() > 8
+            || value.accent_presets.iter().any(|color| {
+                color.len() != 7
+                    || !color.starts_with('#')
+                    || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            || value.editor_translations.iter().any(|(lang, path)| {
+                !matches!(lang.as_str(), "ru" | "en") || safe_repo_path(path).is_err()
+            })
         {
             bail!("invalidLauncherConfig");
         }
-        Ok(value)
+        Ok(())
+    }
+    pub fn refresh(paths: &Paths, current: &Self) -> Result<()> {
+        let url = current.sibling_url("config/launcher.json")?;
+        let bytes = ureq::get(&url)
+            .timeout(std::time::Duration::from_secs(8))
+            .call()?
+            .into_reader()
+            .take(64 * 1024 + 1)
+            .bytes()
+            .collect::<std::io::Result<Vec<_>>>()?;
+        if bytes.len() > 64 * 1024 {
+            bail!("invalidLauncherConfig");
+        }
+        let downloaded: Self = serde_json::from_slice(&bytes)?;
+        downloaded.validate()?;
+        atomic_json(
+            &paths.config_dir().join("launcher.json"),
+            &serde_json::from_slice(&bytes)?,
+        )
     }
     pub fn sibling_url(&self, relative: &str) -> Result<String> {
         safe_repo_path(relative)?;

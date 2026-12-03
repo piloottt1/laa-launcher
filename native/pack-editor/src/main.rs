@@ -3,6 +3,8 @@
     windows_subsystem = "windows"
 )]
 
+#[path = "../../shared/appearance.rs"]
+mod appearance;
 mod editor;
 mod i18n;
 #[path = "../../shared/logo.rs"]
@@ -141,7 +143,7 @@ fn create_project(project: &Path) -> Result<()> {
     };
     let profile = serde_json::json!({
         "schema": 1, "packId": id, "languages": ["ru", "en"], "defaultLanguage": "ru", "nameKey": "pack.name",
-        "java": 25, "server": "", "accentColor": "#00bf13",
+        "java": 25, "server": "", "accentColor": "#0b7229",
         "update": { "userWins": true, "keep": [], "packWins": ["mmc-pack.json", "instance.cfg"], "conflicts": "report" },
         "appearance": { "fonts": [], "scenes": [{ "id": "home", "layers": [] }] }
     });
@@ -222,6 +224,7 @@ fn round_welcome(ui: &EditorWelcomeWindow) {
 
 fn welcome() -> Result<Option<PathBuf>> {
     let data = editor_data()?;
+    i18n::refresh_async(&data);
     let ui = EditorWelcomeWindow::new()?;
     ui.global::<I18n>().on_translate(i18n::translator(&data));
     let selected_theme = theme::load(&data);
@@ -332,6 +335,7 @@ fn welcome() -> Result<Option<PathBuf>> {
     {
         let current = Rc::new(RefCell::new(selected_theme));
         let current_language = Rc::new(RefCell::new(i18n::language(&data)));
+        let current_revision = Rc::new(std::cell::Cell::new(i18n::revision()));
         let weak = ui.as_weak();
         let data = data.clone();
         theme_timer.start(
@@ -339,8 +343,10 @@ fn welcome() -> Result<Option<PathBuf>> {
             std::time::Duration::from_millis(300),
             move || {
                 let language = i18n::language(&data);
-                if *current_language.borrow() != language {
+                let revision = i18n::revision();
+                if *current_language.borrow() != language || current_revision.get() != revision {
                     *current_language.borrow_mut() = language;
+                    current_revision.set(revision);
                     if let Some(ui) = weak.upgrade() {
                         ui.global::<I18n>().on_translate(i18n::translator(&data));
                     }

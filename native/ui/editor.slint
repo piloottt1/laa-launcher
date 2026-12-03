@@ -3,7 +3,7 @@ export global I18n { pure callback translate(string) -> string; }
 import "assets/Manrope.ttf";
 import "assets/Unbounded.ttf";
 
-export struct EditorLayerView { id: string, kind: string, text: string, picture: image, x: float, y: float, w: float, h: float, size: float, color: color, font: string, opacity: float }
+export struct EditorLayerView { id: string, kind: string, picture: image, x: float, y: float, w: float, h: float, opacity: float }
 export struct EditorSceneView { id: string, versions: string }
 export struct EditorAssetView { path: string, size: string, subtitle: string }
 export struct EditorTranslationView { key: string, ru: string, en: string }
@@ -112,23 +112,15 @@ export component EditorWindow inherits Window {
     in-out property <string> server-input: "";
     in-out property <string> field-id: "";
     in-out property <string> field-type: "";
-    in-out property <string> field-key: "";
     in-out property <string> field-asset: "";
     in-out property <string> field-x: "";
     in-out property <string> field-y: "";
     in-out property <string> field-w: "";
     in-out property <string> field-h: "";
-    in-out property <string> field-size: "";
-    in-out property <string> field-font: "";
-    in-out property <string> field-color: "";
     in-out property <string> field-opacity: "";
+    in-out property <string> field-svg-source: "";
     in-out property <string> import-path: "";
     in-out property <bool> asset-picker-open: false;
-    in-out property <bool> layer-color-picker-open: false;
-    in-out property <string> layer-color-draft: "#ffffff";
-    in-out property <color> layer-color-preview: white;
-    in-out property <color> field-color-preview: white;
-    in-out property <bool> layer-color-invalid: false;
     in-out property <bool> snap-to-grid: false;
     callback select-layer(int);
     callback begin-transform(float, float);
@@ -155,8 +147,6 @@ export component EditorWindow inherits Window {
     callback translation-edited(int, string);
     callback copy-value(string);
     callback choose-asset(int);
-    callback apply-layer-color(string) -> bool;
-    callback preview-layer-color(string);
     callback refresh-preview();
     forward-focus: editor-focus;
     editor-focus := FocusScope {
@@ -165,7 +155,6 @@ export component EditorWindow inherits Window {
             root.snap-to-grid = event.modifiers.shift;
             if event.text == Key.Escape {
                 if root.asset-picker-open { root.asset-picker-open = false; }
-                else if root.layer-color-picker-open { root.layer-color-picker-open = false; }
                 else if root.close-prompt { root.close-prompt = false; }
                 else { root.request-close(); }
                 return accept;
@@ -248,10 +237,9 @@ export component EditorWindow inherits Window {
                 TouchArea { mouse-cursor: pointer; clicked => { root.select-layer(index); } }
             }
         }
-        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 12px; y: parent.height - 150px; width: 96px; label: I18n.translate("add_text"); clicked => { root.add-layer("text"); } }
-        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 120px; y: parent.height - 150px; width: 96px; label: I18n.translate("add_image"); clicked => { root.add-layer("image"); } }
-        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 12px; y: parent.height - 100px; width: 96px; label: I18n.translate("add_video"); clicked => { root.add-layer("video"); } }
-        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 120px; y: parent.height - 100px; width: 96px; label: I18n.translate("delete"); clicked => { root.delete-layer(); } }
+        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 12px; y: parent.height - 150px; width: 96px; label: I18n.translate("add_svg"); clicked => { root.add-layer("svg"); } }
+        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 120px; y: parent.height - 150px; width: 96px; label: I18n.translate("add_video"); clicked => { root.add-layer("video"); } }
+        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 12px; y: parent.height - 100px; width: 204px; label: I18n.translate("delete"); clicked => { root.delete-layer(); } }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 12px; y: parent.height - 50px; width: 96px; label: "↑"; clicked => { root.reorder-layer(-1); } }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 120px; y: parent.height - 50px; width: 96px; label: "↓"; clicked => { root.reorder-layer(1); } }
     }
@@ -264,8 +252,7 @@ export component EditorWindow inherits Window {
                 x: parent.width * item.x; y: parent.height * item.y;
                 width: parent.width * item.w; height: parent.height * item.h;
                 background: transparent; opacity: item.opacity;
-                if item.kind == "image" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: cover; }
-                if item.kind == "text": Text { width: parent.width; height: parent.height; text: item.text; color: item.color; font-family: item.font; font-size: item.size * preview.width / 730px * 1px; wrap: word-wrap; vertical-alignment: center; }
+                if item.kind == "svg" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: cover; }
                 Rectangle { width: parent.width; height: parent.height; background: transparent; border-width: index == root.selected-layer ? 1px : 0px; border-color: root.editor-soft; }
                 if index == root.selected-layer: Rectangle {
                     x: parent.width - 7px; y: parent.height - 7px;
@@ -297,21 +284,17 @@ export component EditorWindow inherits Window {
         Text { x: 18px; y: 14px; text: I18n.translate("properties_heading"); color: root.editor-soft; font-size: 11px; font-weight: 800; }
         EditorField { accent: root.theme-accent; x: 18px; y: 52px; label: "ID"; value <=> root.field-id; changed(value) => { root.field-edited(0, value); } copied(value) => { root.copy-value(value); } }
         EditorField { accent: root.theme-accent; x: 201px; y: 52px; label: I18n.translate("type"); value <=> root.field-type; changed(value) => { root.field-edited(1, value); } copied(value) => { root.copy-value(value); } }
-        if root.field-type == "text": EditorField { accent: root.theme-accent; x: 18px; y: 116px; label: I18n.translate("translation_key"); value <=> root.field-key; changed(value) => { root.field-edited(2, value); } copied(value) => { root.copy-value(value); } }
-        if root.field-type != "text": EditorField { accent: root.theme-accent; x: 18px; y: 116px; width: 315px; label: I18n.translate("asset_file"); value <=> root.field-asset; changed(value) => { root.field-edited(3, value); } copied(value) => { root.copy-value(value); } }
-        if root.field-type != "text": DarkButton { x: 344px; y: 133px; width: 28px; height: 35px; idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); label: "…"; clicked => { root.asset-picker-open = true; } }
-        EditorField { accent: root.theme-accent; x: 18px; y: 180px; label: "X"; value <=> root.field-x; changed(value) => { root.field-edited(4, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { accent: root.theme-accent; x: 201px; y: 180px; label: "Y"; value <=> root.field-y; changed(value) => { root.field-edited(5, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { accent: root.theme-accent; x: 18px; y: 244px; label: I18n.translate("width"); value <=> root.field-w; changed(value) => { root.field-edited(6, value); } copied(value) => { root.copy-value(value); } }
-        EditorField { accent: root.theme-accent; x: 201px; y: 244px; label: I18n.translate("height"); value <=> root.field-h; changed(value) => { root.field-edited(7, value); } copied(value) => { root.copy-value(value); } }
-        if root.field-type == "text": EditorField { accent: root.theme-accent; x: 18px; y: 308px; label: I18n.translate("font_size"); value <=> root.field-size; changed(value) => { root.field-edited(8, value); } copied(value) => { root.copy-value(value); } }
-        if root.field-type == "text": EditorField { accent: root.theme-accent; x: 201px; y: 308px; label: I18n.translate("font"); value <=> root.field-font; changed(value) => { root.field-edited(9, value); } copied(value) => { root.copy-value(value); } }
-        if root.field-type == "text": EditorField { accent: root.theme-accent; x: 18px; y: 372px; width: 315px; label: I18n.translate("color"); value <=> root.field-color; changed(value) => { root.field-edited(10, value); } copied(value) => { root.copy-value(value); } }
-        if root.field-type == "text": Rectangle { x: 342px; y: 390px; width: 30px; height: 34px; border-radius: 7px; border-width: 1px; border-color: root.editor-border; background: root.field-color-preview;
-            TouchArea { mouse-cursor: pointer; clicked => { root.layer-color-draft = root.field-color; root.layer-color-preview = root.field-color-preview; root.layer-color-invalid = false; root.layer-color-picker-open = true; } }
+        EditorField { accent: root.theme-accent; x: 18px; y: 116px; width: 315px; label: I18n.translate("asset_file"); value <=> root.field-asset; changed(value) => { root.field-edited(2, value); } copied(value) => { root.copy-value(value); } }
+        DarkButton { x: 344px; y: 133px; width: 28px; height: 35px; idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); label: "…"; clicked => { root.asset-picker-open = true; } }
+        EditorField { accent: root.theme-accent; x: 18px; y: 180px; label: "X"; value <=> root.field-x; changed(value) => { root.field-edited(3, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { accent: root.theme-accent; x: 201px; y: 180px; label: "Y"; value <=> root.field-y; changed(value) => { root.field-edited(4, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { accent: root.theme-accent; x: 18px; y: 244px; label: I18n.translate("width"); value <=> root.field-w; changed(value) => { root.field-edited(5, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { accent: root.theme-accent; x: 201px; y: 244px; label: I18n.translate("height"); value <=> root.field-h; changed(value) => { root.field-edited(6, value); } copied(value) => { root.copy-value(value); } }
+        EditorField { accent: root.theme-accent; x: 18px; y: 308px; label: I18n.translate("opacity"); value <=> root.field-opacity; changed(value) => { root.field-edited(7, value); } copied(value) => { root.copy-value(value); } }
+        if root.field-type == "svg": Text { x: 18px; y: 370px; width: 354px; text: I18n.translate("svg_source"); color: root.editor-soft; font-size: 10px; font-weight: 700; }
+        if root.field-type == "svg": Rectangle { x: 18px; y: 390px; width: 354px; height: Math.max(100px, parent.height - 420px); border-radius: 8px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? #0d2117 : root.theme-accent.darker(86%);
+            TextInput { x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px; text <=> root.field-svg-source; color: white; font-size: 11px; wrap: word-wrap; edited => { root.field-edited(8, self.text); } }
         }
-        EditorField { accent: root.theme-accent; x: 18px; y: root.field-type == "text" ? 436px : 308px; label: I18n.translate("opacity"); value <=> root.field-opacity; changed(value) => { root.field-edited(11, value); } copied(value) => { root.copy-value(value); } }
-        if root.field-type == "text": Text { x: 18px; y: 505px; width: 354px; text: I18n.translate("template_hint"); color: root.editor-soft; font-size: 11px; wrap: word-wrap; }
     }
     if root.editor-tab == 1: Rectangle { x: 14px; y: 126px; width: parent.width - 28px; height: parent.height - 140px; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? @linear-gradient(150deg, #0d3a20, #0a2918) : @linear-gradient(150deg, root.theme-accent.darker(78%), root.theme-accent.darker(88%));
         drop-shadow-offset-y: 14px; drop-shadow-blur: 32px; drop-shadow-color: #00000088;
@@ -373,23 +356,6 @@ export component EditorWindow inherits Window {
                 }
             }
             DarkButton { x: 24px; y: 370px; width: parent.width - 48px; label: I18n.translate("cancel"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { root.asset-picker-open = false; } }
-        }
-    }
-    if root.layer-color-picker-open: Rectangle {
-        width: parent.width; height: parent.height; background: #000000b8;
-        TouchArea { }
-        Rectangle { width: 410px; height: 260px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? #173324 : root.theme-accent.darker(77%);
-            Text { x: 24px; y: 20px; text: I18n.translate("color"); color: white; font-family: "Unbounded"; font-size: 18px; }
-            Rectangle { x: 24px; y: 67px; width: 62px; height: 46px; border-radius: 8px; border-width: 1px; border-color: white; background: root.layer-color-preview; }
-            Rectangle { x: 100px; y: 67px; width: 286px; height: 46px; border-radius: 8px; border-width: 1px; border-color: root.editor-border; background: root.theme-accent.darker(87%);
-                TextInput { x: 12px; width: parent.width - 24px; height: parent.height; text <=> root.layer-color-draft; color: white; font-size: 13px; vertical-alignment: center; edited => { root.layer-color-invalid = false; root.preview-layer-color(self.text); } }
-            }
-            for swatch[index] in [#ffffff, #b8ed85, #ffb870, #ff7777, #80bfff, #b689d8]: Rectangle { x: 24px + index * 62px; y: 130px; width: 42px; height: 36px; border-radius: 9px; background: swatch; border-width: 1px; border-color: #ffffff88;
-                TouchArea { mouse-cursor: pointer; clicked => { root.layer-color-draft = index == 0 ? "#ffffff" : index == 1 ? "#b8ed85" : index == 2 ? "#ffb870" : index == 3 ? "#ff7777" : index == 4 ? "#80bfff" : "#b689d8"; root.layer-color-preview = swatch; } }
-            }
-            if root.layer-color-invalid: Text { x: 24px; y: 176px; text: I18n.translate("invalid_color"); color: #ff8b78; font-size: 11px; }
-            DarkButton { x: 24px; y: 207px; width: 172px; label: I18n.translate("cancel"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { root.layer-color-picker-open = false; } }
-            DarkButton { x: 213px; y: 207px; width: 173px; label: I18n.translate("save"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { if root.apply-layer-color(root.layer-color-draft) { root.layer-color-picker-open = false; } } }
         }
     }
     if root.close-prompt: Rectangle {

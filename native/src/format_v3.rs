@@ -209,25 +209,19 @@ fn validate_profile(
                 bail!("invalidPackProfile");
             }
             match layer["type"].as_str().context("invalidPackProfile")? {
-                "text" => {
-                    let key = layer["textKey"].as_str().context("invalidPackProfile")?;
-                    let random_prefix = key
-                        .strip_prefix("{random:")
-                        .and_then(|value| value.strip_suffix('}'));
-                    let valid_random = random_prefix.is_some_and(|prefix| {
-                        !prefix.is_empty()
-                            && keys.iter().any(|candidate| {
-                                candidate.starts_with(prefix) && candidate.len() > prefix.len()
-                            })
-                    });
-                    if !keys.contains(&key.to_owned()) && !valid_random {
-                        bail!("invalidPackProfile");
-                    }
-                }
-                "image" => {
-                    let asset = layer["asset"].as_str().context("invalidPackProfile")?;
-                    if !safe_path(asset) || zip.by_name(&format!("assets/{asset}")).is_err() {
-                        bail!("invalidPackProfile");
+                "svg" => {
+                    if let Some(source) = layer["source"].as_str() {
+                        if source.len() > 256 * 1024 || !source.trim_start().starts_with("<svg") {
+                            bail!("invalidPackProfile");
+                        }
+                    } else {
+                        let asset = layer["asset"].as_str().context("invalidPackProfile")?;
+                        if !safe_path(asset)
+                            || !asset.to_ascii_lowercase().ends_with(".svg")
+                            || zip.by_name(&format!("assets/{asset}")).is_err()
+                        {
+                            bail!("invalidPackProfile");
+                        }
                     }
                 }
                 "gif" | "video" => {

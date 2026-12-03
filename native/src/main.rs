@@ -3,6 +3,8 @@
     windows_subsystem = "windows"
 )]
 mod accent;
+#[path = "../shared/appearance.rs"]
+mod appearance;
 mod core;
 mod format_v3;
 mod game_process;
@@ -305,7 +307,7 @@ fn apply_accent(ui: &AppWindow, paths: &Paths, pack: &Pack) {
     ui.set_saved_ignore_pack_color(theme.ignore_pack_color);
     ui.set_accent_color(color);
     ui.set_accent_is_default(default_green);
-    ui.set_accent_soft_color(accent::soft_color(color, default_green));
+    ui.set_accent_soft_color(appearance::soft_color(color));
     ui.set_themed_icon(logo::icon(color, default_green));
 }
 fn template_values(
@@ -367,8 +369,6 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
         .map(String::as_str)
         .unwrap_or(&pack.name);
     let values = template_values(paths, pack, name, ui.get_memory_mb());
-    let custom_accent =
-        accent::color(pack, &accent::choice(paths, pack)) != slint::Color::from_rgb_u8(11, 114, 41);
     let assets = format_v3::asset_dir(paths, pack);
     static REGISTERED_FONTS: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
@@ -422,22 +422,6 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
             }
             let kind = layer["type"].as_str().unwrap_or("");
             has_media |= matches!(kind, "gif" | "video");
-            let text = layer["textKey"]
-                .as_str()
-                .map(|key| {
-                    if key.starts_with('{') {
-                        key.to_owned()
-                    } else {
-                        strings
-                            .and_then(|t| t.get(key))
-                            .cloned()
-                            .unwrap_or_default()
-                    }
-                })
-                .unwrap_or_default();
-            let text = strings
-                .map(|map| template::render(&text, map, &values, ui.get_random_seed() as u64))
-                .unwrap_or(text);
             let media_asset = if matches!(kind, "gif" | "video") {
                 layer["frames"].as_array().and_then(|frames| {
                     if frames.is_empty() {
@@ -449,45 +433,36 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
             } else {
                 layer["asset"].as_str()
             };
-            let picture = media_asset
-                .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
-                .and_then(|p| slint::Image::load_from_path(&assets.join(p)).ok())
-                .unwrap_or_default();
-            let layer_color = layer["color"].as_str().unwrap_or("");
-            let color = Some(layer_color)
-                .filter(|s| s.len() == 7 && s.starts_with('#'))
-                .and_then(|s| {
-                    (1..7)
-                        .step_by(2)
-                        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
-                        .collect::<Option<Vec<_>>>()
+            let picture = if kind == "svg" {
+                let source = layer["source"].as_str().map(str::to_owned).or_else(|| {
+                    layer["asset"]
+                        .as_str()
+                        .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
+                        .and_then(|p| std::fs::read_to_string(assets.join(p)).ok())
+                });
+                source.and_then(|source| {
+                    appearance::load_svg(
+                        &source,
+                        &assets,
+                        ui.get_accent_color(),
+                        ui.get_accent_soft_color(),
+                        strings.unwrap_or(&std::collections::HashMap::new()),
+                        &values,
+                        ui.get_random_seed() as u64,
+                    )
                 })
-                .map(|v| slint::Color::from_rgb_u8(v[0], v[1], v[2]))
-                .unwrap_or(slint::Color::from_rgb_u8(255, 255, 255));
-            // The original GTNH card uses this green for accent text. Keep its
-            // exact color with the default theme and tint it for custom themes.
-            let color = if custom_accent
-                && info.accent_color.eq_ignore_ascii_case("#00bf13")
-                && layer_color.eq_ignore_ascii_case("#d4ffac")
-            {
-                ui.get_accent_soft_color()
+            } else if matches!(kind, "gif" | "video") {
+                media_asset
+                    .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
+                    .and_then(|p| slint::Image::load_from_path(&assets.join(p)).ok())
             } else {
-                color
-            };
+                None
+            }
+            .unwrap_or_default();
             layers.push((
                 layer["z"].as_i64().unwrap_or(0),
                 CardLayer {
-                    kind: (if matches!(kind, "image" | "gif" | "video") {
-                        "image"
-                    } else {
-                        "text"
-                    })
-                    .into(),
-                    text: text.into(),
                     picture,
-                    font: layer["font"].as_str().unwrap_or("Unbounded").into(),
-                    font_size: layer["size"].as_f64().unwrap_or(42.0).clamp(8.0, 120.0) as f32,
-                    color,
                     x: coords[0],
                     y: coords[1],
                     w: coords[2],
@@ -571,6 +546,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let saved = core::settings(&paths);
     let ui = AppWindow::new()?;
+    ui.set_accent_presets(ModelRc::new(VecModel::from(
+        config
+            .accent_presets
+            .iter()
+            .filter_map(|hex| {
+                accent::parse(hex).map(|color| AccentPreset {
+                    hex: accent::hex(color).into(),
+                    color,
+                })
+            })
+            .collect::<Vec<_>>(),
+    )));
     ui.set_nickname(saved.nick.clone().into());
     ui.set_memory_mb(saved.memory_mb as i32);
     ui.set_ely_mode(saved.auth_mode == "ely");
@@ -778,6 +765,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for lang in ["ru", "en"] {
                 let _ = core::refresh_translations(&paths, &config, lang);
             }
+            let _ = core::AppConfig::refresh(&paths, &config);
             let weak_text = weak.clone();
             let path_text = paths.clone();
             let _ = slint::invoke_from_event_loop(move || {
