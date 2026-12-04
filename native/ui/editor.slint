@@ -247,12 +247,12 @@ export component EditorWindow inherits Window {
         drop-shadow-offset-y: 14px; drop-shadow-blur: 32px; drop-shadow-color: #00000088;
         Text { x: 24px; y: 17px; text: I18n.translate("preview_heading"); color: root.editor-soft; font-size: 11px; font-weight: 800; }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 155px; y: 10px; width: 130px; height: 30px; label: I18n.translate("refresh_preview"); clicked => { root.refresh-preview(); } }
-        preview := Rectangle { x: 24px; y: 52px; width: parent.width - 48px; height: Math.min(parent.height - 112px, (parent.width - 48px) * 0.57); clip: true; border-radius: 18px; border-width: 1px; border-color: root.preview-accent.brighter(35%); background: root.preview-accent == #0b7229 ? @linear-gradient(140deg, #064b14, #008115) : @linear-gradient(140deg, root.preview-accent.darker(68%), root.preview-accent.darker(39%)); animate background { duration: 450ms; }
+        preview := Rectangle { x: 24px; y: 52px; width: parent.width - 48px; height: Math.min(parent.height - 112px, (parent.width - 48px) * 360 / 730); clip: true; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? @linear-gradient(140deg, #064b14, #008115) : @linear-gradient(140deg, root.theme-accent.darker(68%), root.theme-accent.darker(39%)); animate background { duration: 450ms; }
             for item[index] in root.layers: Rectangle {
                 x: parent.width * item.x; y: parent.height * item.y;
                 width: parent.width * item.w; height: parent.height * item.h;
                 background: transparent; opacity: item.opacity;
-                if item.kind == "svg" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: cover; }
+                if item.kind == "svg" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: contain; }
                 Rectangle { width: parent.width; height: parent.height; background: transparent; border-width: index == root.selected-layer ? 1px : 0px; border-color: root.editor-soft; }
                 if index == root.selected-layer: Rectangle {
                     x: parent.width - 7px; y: parent.height - 7px;

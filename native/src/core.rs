@@ -622,6 +622,49 @@ fn ely_account_profile(paths: &Paths, config: &AppConfig) -> Result<(String, Str
         })
         .context("elyAccountMissing")
 }
+fn activate_ely_account(paths: &Paths, config: &AppConfig) -> Result<String> {
+    let id = ely_account_profile(paths, config)?.1;
+    let file = paths.data.join("accounts.json");
+    let mut list: Value = serde_json::from_slice(&fs::read(&file)?)?;
+    let accounts = list["accounts"].as_array_mut().context("invalidAccounts")?;
+    let mut changed = false;
+    for account in accounts {
+        let active = account["profile"]["id"] == id;
+        if account["active"] != active {
+            account["active"] = json!(active);
+            changed = true;
+        }
+    }
+    if changed {
+        atomic_json(&file, &list)?;
+    }
+    Ok(id)
+}
+pub fn select_account(paths: &Paths, settings: &Settings, config: &AppConfig) -> Result<String> {
+    if settings.auth_mode == "ely" {
+        activate_ely_account(paths, config)
+    } else {
+        ensure_offline_account(paths, &settings.nick)
+    }
+}
+pub fn sync_pinecone_accounts(paths: &Paths) -> Result<()> {
+    let binary = pinecone(paths)?;
+    let status = Command::new(&binary)
+        .args([
+            "--dir",
+            paths.data.to_str().context("invalidPath")?,
+            "--laa-sync-accounts",
+        ])
+        .current_dir(binary.parent().unwrap())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if !status.success() {
+        bail!("accountSyncFailed");
+    }
+    Ok(())
+}
 pub fn ely_account(paths: &Paths, config: &AppConfig) -> Result<String> {
     Ok(ely_account_profile(paths, config)?.0)
 }
@@ -661,12 +704,10 @@ pub fn launch(
     status: impl Fn(&str, u8, Option<(u64, u64)>),
 ) -> Result<()> {
     let java = java(paths, config, pack.java.unwrap_or(25), status)?;
-    let profile_id = match settings.auth_mode.as_str() {
-        "ely" => ely_account_profile(paths, config)?.1,
-        _ => ensure_offline_account(paths, &settings.nick)?,
-    };
+    let profile_id = select_account(paths, settings, config)?;
     prepare_instance(paths, pack, &java, settings.memory_mb)?;
     prepare_pinecone(paths, &java, config)?;
+    sync_pinecone_accounts(paths)?;
     // Profile names can coincide across offline and Ely.by accounts.
     // Our PineconeMC fork resolves the exact account ID in both CLI and IPC launches.
     let mut args = vec![
@@ -685,6 +726,13 @@ pub fn launch(
 }
 pub fn open_pinecone(paths: &Paths, config: &AppConfig) -> Result<()> {
     prepare_auth(paths, config)?;
+    let selected = settings(paths);
+    if (selected.auth_mode == "offline" && valid_nick(&selected.nick))
+        || (selected.auth_mode == "ely" && ely_account(paths, config).is_ok())
+    {
+        select_account(paths, &selected, config)?;
+        sync_pinecone_accounts(paths)?;
+    }
     spawn_pinecone(
         paths,
         &[
@@ -780,6 +828,16 @@ mod tests {
             ely_account_profile(&paths, &config)?,
             ("SameNick".into(), "ely-id".into())
         );
+        let selected = Settings {
+            nick: "SameNick".into(),
+            memory_mb: 6144,
+            auth_mode: "ely".into(),
+            language: "ru".into(),
+        };
+        assert_eq!(select_account(&paths, &selected, &config)?, "ely-id");
+        let accounts: Value = serde_json::from_slice(&fs::read(paths.data.join("accounts.json"))?)?;
+        assert_eq!(accounts["accounts"][0]["active"], false);
+        assert_eq!(accounts["accounts"][1]["active"], true);
         Ok(())
     }
 }

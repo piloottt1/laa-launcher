@@ -936,6 +936,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let paths = paths.clone();
+        let config = config.clone();
         let weak = ui.as_weak();
         let english = english.clone();
         ui.on_save_settings(move |nick: SharedString, memory, ely, is_english| {
@@ -945,9 +946,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 auth_mode: if ely { "ely" } else { "offline" }.into(),
                 language: if is_english { "en" } else { "ru" }.into(),
             };
+            let has_account = if ely {
+                core::ely_account(&paths, &config).is_ok()
+            } else {
+                core::valid_nick(&value.nick)
+            };
             let result = core::save_settings(&paths, &value).and_then(|_| {
-                if value.auth_mode == "offline" && core::valid_nick(&value.nick) {
-                    core::ensure_offline_account(&paths, &value.nick)?;
+                if has_account {
+                    core::select_account(&paths, &value, &config)?;
                 }
                 Ok(())
             });
@@ -958,6 +964,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &english,
                     core::error_message(&paths, language(&english), &error),
                 );
+            } else if has_account {
+                let paths = paths.clone();
+                thread::spawn(move || {
+                    let _ = core::sync_pinecone_accounts(&paths);
+                });
             }
         });
     }
@@ -1246,9 +1257,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if !status.success() {
                         anyhow::bail!("loginFailed|detail=PineconeMC exited with {status}");
                     }
-                    result
+                    let name = result
                         .or_else(|| core::ely_account(&paths, &config).ok())
-                        .ok_or_else(|| anyhow::anyhow!("loginFailed|detail=No account returned"))
+                        .ok_or_else(|| anyhow::anyhow!("loginFailed|detail=No account returned"))?;
+                    let mut selected = core::settings(&paths);
+                    selected.auth_mode = "ely".into();
+                    core::select_account(&paths, &selected, &config)?;
+                    core::sync_pinecone_accounts(&paths)?;
+                    Ok(name)
                 })();
                 // An error path may exit before waiting above; reap the process here.
                 if let Some(mut child) = child_ref.lock().unwrap().take() {
