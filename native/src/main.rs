@@ -753,19 +753,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let lang = language(&english);
             report(&weak, core::tr(&paths, lang, "checking", &[]), true);
-            let update_error = match self_update::prepare(&paths, &config) {
+            let update_error = match self_update::prepare(&paths, &config, |step| {
+                let title = core::tr(&paths, lang, "launcherUpdating", &[]);
+                let (message, progress) = match step {
+                    self_update::UpdateProgress::Downloading(done, total) => {
+                        let mb = (done / 1_048_576).to_string();
+                        let total_mb = total.div_ceil(1_048_576).to_string();
+                        (
+                            core::tr(
+                                &paths,
+                                lang,
+                                "downloadedOf",
+                                &[("mb", &mb), ("totalMb", &total_mb)],
+                            ),
+                            Some((done, total)),
+                        )
+                    }
+                    self_update::UpdateProgress::Installing => {
+                        (core::tr(&paths, lang, "preparingLauncherUpdate", &[]), None)
+                    }
+                };
+                let weak = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_activity_title(title.into());
+                        ui.set_activity_message(message.into());
+                        ui.set_activity_note(true);
+                        ui.set_activity_has_progress(progress.is_some());
+                        if let Some((done, total)) = progress {
+                            ui.set_activity_progress(if total == 0 {
+                                0.0
+                            } else {
+                                (done as f64 / total as f64).clamp(0.0, 1.0) as f32
+                            });
+                        }
+                        ui.set_activity_open(true);
+                    }
+                });
+            }) {
                 Ok(true) => {
-                    show_activity(
-                        &weak,
-                        core::tr(&paths, lang, "launcherUpdating", &[]),
-                        core::tr(&paths, lang, "preparingLauncherUpdate", &[]),
-                        true,
-                    );
                     report(
                         &weak,
                         core::tr(&paths, lang, "preparingLauncherUpdate", &[]),
                         true,
                     );
+                    thread::sleep(Duration::from_millis(600));
                     let closing = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = closing.upgrade() {
@@ -777,6 +809,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(false) => None,
                 Err(error) => Some(core::error_message(&paths, lang, &error)),
             };
+            let cleanup_paths = paths.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(3));
+                for _ in 0..30 {
+                    if self_update::cleanup_artifacts(&cleanup_paths).is_ok() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(500));
+                }
+            });
             for lang in ["ru", "en"] {
                 let _ = core::refresh_translations(&paths, &config, lang);
             }
