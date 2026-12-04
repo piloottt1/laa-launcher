@@ -58,7 +58,7 @@ component EditorField inherits Rectangle {
     width: 171px; height: 54px; background: transparent;
     Text { x: 0px; y: 0px; text: root.label; color: accent == #0b7229 ? #c3e3c0 : #e5f2e8; font-size: 10px; font-weight: 700; }
     Rectangle { x: 0px; y: 16px; width: parent.width; height: 36px; border-radius: 8px; border-width: 1px; border-color: accent == #0b7229 ? #67916a : accent.brighter(55%); background: accent == #0b7229 ? #0d2117 : accent.darker(86%);
-        input := TextInput { x: 10px; y: 0px; width: parent.width - 56px; height: parent.height; text <=> root.value; color: white; font-size: 11px; vertical-alignment: center; edited => { root.changed(input.text); } }
+        input := TextInput { x: 10px; y: 8px; width: parent.width - 56px; height: 22px; text <=> root.value; color: white; font-size: 11px; vertical-alignment: center; edited => { root.changed(input.text); } }
         CopyButton { x: parent.width - 34px; y: 6px; accent: root.accent; clicked => { root.copied(input.text); } }
     }
 }
@@ -102,6 +102,13 @@ export component EditorWindow inherits Window {
     in property <image> themed-icon: @image-url("assets/laa-icon.png");
     in property <string> status: "";
     in-out property <string> accent-input: "";
+    in-out property <bool> color-picker-open: false;
+    in-out property <string> color-draft: "#0b7229";
+    in-out property <color> color-preview: #0b7229;
+    in-out property <color> picker-base: #00ff00;
+    in-out property <float> picker-hue: 0.33;
+    in-out property <float> picker-saturation: 1;
+    in-out property <float> picker-value: 1;
     in-out property <color> preview-accent: #00bf13;
     in property <color> theme-accent: #0b7229;
     property <bool> editor-default: root.theme-accent == #0b7229;
@@ -136,8 +143,13 @@ export component EditorWindow inherits Window {
     callback reorder-layer(int);
     callback save-project();
     callback import-asset();
+    callback choose-import-files();
     callback field-edited(int, string);
     callback accent-edited(string);
+    callback open-color-picker();
+    callback picker-hue-changed(float);
+    callback picker-sv-changed(float, float);
+    callback picker-text-changed(string);
     callback select-scene(int);
     callback add-scene();
     callback apply-scene-versions();
@@ -154,7 +166,8 @@ export component EditorWindow inherits Window {
         key-pressed(event) => {
             root.snap-to-grid = event.modifiers.shift;
             if event.text == Key.Escape {
-                if root.asset-picker-open { root.asset-picker-open = false; }
+                if root.color-picker-open { root.color-picker-open = false; }
+                else if root.asset-picker-open { root.asset-picker-open = false; }
                 else if root.close-prompt { root.close-prompt = false; }
                 else { root.request-close(); }
                 return accept;
@@ -178,7 +191,10 @@ export component EditorWindow inherits Window {
         }
         Text { x: parent.width - 750px; y: 6px; text: I18n.translate("accent"); color: root.editor-soft; font-size: 10px; }
         Rectangle { x: parent.width - 750px; y: 23px; width: 104px; height: 28px; background: root.editor-default ? #102218 : root.theme-accent.darker(85%); border-radius: 5px;
-            TextInput { x: 8px; width: parent.width - 48px; height: parent.height; text <=> root.accent-input; color: white; font-size: 11px; vertical-alignment: center; edited => { root.accent-edited(root.accent-input); } }
+            TextInput { x: 8px; y: 4px; width: parent.width - 68px; height: 20px; text <=> root.accent-input; color: white; font-size: 11px; vertical-alignment: center; edited => { root.accent-edited(root.accent-input); } }
+            Rectangle { x: parent.width - 56px; y: 5px; width: 18px; height: 18px; border-radius: 5px; border-width: 1px; border-color: white; background: root.preview-accent;
+                TouchArea { mouse-cursor: pointer; clicked => { root.open-color-picker(); } }
+            }
             CopyButton { accent: root.theme-accent; x: parent.width - 32px; y: 2px; clicked => { root.copy-value(root.accent-input); } }
         }
         Text { x: parent.width - 628px; y: 6px; text: "Java"; color: root.editor-soft; font-size: 10px; }
@@ -300,10 +316,11 @@ export component EditorWindow inherits Window {
         drop-shadow-offset-y: 14px; drop-shadow-blur: 32px; drop-shadow-color: #00000088;
         Text { x: 28px; y: 22px; text: I18n.translate("assets_heading"); color: root.editor-soft; font-size: 13px; font-weight: 800; }
         Text { x: 28px; y: 60px; width: parent.width - 56px; text: I18n.translate("assets_hint"); color: root.editor-soft; font-size: 12px; }
-        Rectangle { x: 28px; y: 100px; width: parent.width - 240px; height: 40px; background: root.editor-default ? #0d1e15 : root.theme-accent.darker(86%); border-radius: 6px; border-width: 1px; border-color: root.editor-border;
-            TextInput { x: 10px; width: parent.width - 55px; height: parent.height; text <=> root.import-path; color: white; font-size: 12px; }
+        Rectangle { x: 28px; y: 100px; width: parent.width - 286px; height: 40px; background: root.editor-default ? #0d1e15 : root.theme-accent.darker(86%); border-radius: 6px; border-width: 1px; border-color: root.editor-border;
+            TextInput { x: 10px; y: 8px; width: parent.width - 55px; height: 24px; text <=> root.import-path; color: white; font-size: 12px; vertical-alignment: center; }
             CopyButton { accent: root.theme-accent; x: parent.width - 36px; y: 8px; clicked => { root.copy-value(root.import-path); } }
         }
+        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 246px; y: 100px; width: 42px; height: 40px; label: "…"; clicked => { root.choose-import-files(); } }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 196px; y: 100px; width: 168px; label: I18n.translate("import"); clicked => { root.import-asset(); } }
         Flickable { x: 28px; y: 162px; width: parent.width - 56px; height: parent.height - 188px; content-height: root.assets.length * 52px;
             for asset[index] in root.assets: Rectangle { x: 0px; y: index * 52px; width: parent.width; height: 48px; background: root.editor-default ? (Math.mod(index, 2) == 0 ? #1a3825 : #203c2b) : (Math.mod(index, 2) == 0 ? root.theme-accent.darker(70%) : root.theme-accent.darker(63%)); border-radius: 9px;
@@ -329,7 +346,7 @@ export component EditorWindow inherits Window {
         }
         Text { x: 340px; y: 18px; text: I18n.translate("key"); color: root.editor-soft; font-size: 11px; }
         Rectangle { x: 340px; y: 42px; width: parent.width - 370px; height: 38px; border-radius: 5px; background: root.editor-default ? #0d1e15 : root.theme-accent.darker(86%); border-width: 1px; border-color: root.editor-border;
-            TextInput { x: 10px; width: parent.width - 55px; height: parent.height; text <=> root.translation-key; color: white; font-size: 12px; edited => { root.translation-edited(0, self.text); } }
+            TextInput { x: 10px; y: 8px; width: parent.width - 55px; height: 22px; text <=> root.translation-key; color: white; font-size: 12px; vertical-alignment: center; edited => { root.translation-edited(0, self.text); } }
             CopyButton { accent: root.theme-accent; x: parent.width - 36px; y: 7px; clicked => { root.copy-value(root.translation-key); } }
         }
         Text { x: 340px; y: 106px; text: I18n.translate("russian"); color: root.editor-soft; font-size: 11px; }
@@ -356,6 +373,28 @@ export component EditorWindow inherits Window {
                 }
             }
             DarkButton { x: 24px; y: 370px; width: parent.width - 48px; label: I18n.translate("cancel"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { root.asset-picker-open = false; } }
+        }
+    }
+    if root.color-picker-open: Rectangle {
+        width: parent.width; height: parent.height; background: #000000b8;
+        TouchArea { }
+        Rectangle { width: 390px; height: 390px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? #173324 : root.theme-accent.darker(77%);
+            Text { x: 24px; y: 18px; text: I18n.translate("accent"); color: white; font-family: "Unbounded"; font-size: 18px; }
+            picker-square := Rectangle { x: 24px; y: 56px; width: parent.width - 48px; height: 166px; border-radius: 9px; clip: true; background: root.picker-base;
+                Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(90deg, white 0%, transparent 100%); }
+                Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(0deg, black 0%, transparent 100%); }
+                Rectangle { x: Math.max(0px, Math.min(parent.width - 12px, parent.width * root.picker-saturation - 6px)); y: Math.max(0px, Math.min(parent.height - 12px, parent.height * (1 - root.picker-value) - 6px)); width: 12px; height: 12px; border-radius: 6px; border-width: 2px; border-color: white; background: transparent; }
+                picker-square-hit := TouchArea { mouse-cursor: pointer; clicked => { root.picker-sv-changed(picker-square-hit.mouse-x / picker-square.width, picker-square-hit.mouse-y / picker-square.height); } moved => { if picker-square-hit.pressed { root.picker-sv-changed(picker-square-hit.mouse-x / picker-square.width, picker-square-hit.mouse-y / picker-square.height); } } }
+            }
+            hue-strip := Rectangle { x: 24px; y: 235px; width: parent.width - 48px; height: 16px; border-radius: 8px; clip: true; background: @linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);
+                Rectangle { x: Math.max(0px, Math.min(parent.width - 6px, parent.width * root.picker-hue - 3px)); width: 6px; height: parent.height; background: white; }
+                hue-hit := TouchArea { mouse-cursor: pointer; clicked => { root.picker-hue-changed(hue-hit.mouse-x / hue-strip.width); } moved => { if hue-hit.pressed { root.picker-hue-changed(hue-hit.mouse-x / hue-strip.width); } } }
+            }
+            Rectangle { x: 24px; y: 268px; width: parent.width - 48px; height: 40px; border-radius: 8px; background: root.color-preview;
+                TextInput { x: 12px; y: 8px; width: parent.width - 24px; height: 24px; text <=> root.color-draft; color: white; font-size: 12px; vertical-alignment: center; edited => { root.picker-text-changed(root.color-draft); } }
+            }
+            DarkButton { x: 24px; y: 326px; width: 160px; height: 38px; label: I18n.translate("cancel"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { root.color-picker-open = false; } }
+            DarkButton { x: 205px; y: 326px; width: 160px; height: 38px; label: I18n.translate("save"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { root.accent-input = root.color-draft; root.accent-edited(root.color-draft); root.color-picker-open = false; } }
         }
     }
     if root.close-prompt: Rectangle {

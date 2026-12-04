@@ -8,6 +8,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -212,6 +213,21 @@ impl Project {
         })
     }
     fn save(&self) -> Result<()> {
+        for scene in self.scenes() {
+            for layer in scene["layers"].as_array().into_iter().flatten() {
+                if let (Some(asset), Some(source)) =
+                    (layer["asset"].as_str(), layer["source"].as_str())
+                {
+                    if !asset.ends_with(".svg")
+                        || asset.contains("..")
+                        || asset.contains(['/', '\\', ':'])
+                    {
+                        bail!("Invalid SVG asset path");
+                    }
+                    fs::write(self.root.join("assets").join(asset), source)?;
+                }
+            }
+        }
         for (path, value) in [
             (self.root.join("profile.json"), &self.profile),
             (self.root.join("lang/ru.json"), &self.ru),
@@ -237,6 +253,64 @@ pub(crate) fn parse_color(s: &str) -> slint::Color {
         }
     }
     slint::Color::from_rgb_u8(255, 255, 255)
+}
+fn color_hsv(color: slint::Color) -> (f32, f32, f32) {
+    let (r, g, b) = (
+        color.red() as f32 / 255.0,
+        color.green() as f32 / 255.0,
+        color.blue() as f32 / 255.0,
+    );
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / d).rem_euclid(6.0) / 6.0
+    } else if max == g {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    (h, if max == 0.0 { 0.0 } else { d / max }, max)
+}
+fn color_from_hsv(h: f32, s: f32, v: f32) -> slint::Color {
+    let h = h.clamp(0.0, 1.0) * 6.0;
+    let s = s.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    let c = v * s;
+    let x = c * (1.0 - ((h % 2.0) - 1.0).abs());
+    let m = v - c;
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    slint::Color::from_rgb_u8(
+        ((r + m) * 255.0).round() as u8,
+        ((g + m) * 255.0).round() as u8,
+        ((b + m) * 255.0).round() as u8,
+    )
+}
+fn set_picker(ui: &EditorWindow, color: slint::Color) {
+    let (h, s, v) = color_hsv(color);
+    ui.set_picker_hue(h);
+    ui.set_picker_saturation(s);
+    ui.set_picker_value(v);
+    ui.set_picker_base(color_from_hsv(h, 1.0, 1.0));
+    ui.set_color_preview(color);
+    ui.set_color_draft(
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            color.red(),
+            color.green(),
+            color.blue()
+        )
+        .into(),
+    );
 }
 
 fn display_theme(ui: &EditorWindow, selected: &theme::Theme) {
@@ -516,6 +590,8 @@ fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()
     let id = fields[0].trim();
     let kind = fields[1].trim();
     if id.is_empty()
+        || id.contains("..")
+        || id.contains(['/', '\\', ':'])
         || project
             .layers()
             .iter()
@@ -550,6 +626,30 @@ fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()
     if kind == "svg" && fields[8].len() > 256 * 1024 {
         bail!("SVG source is too large");
     }
+    let previous_id = project
+        .layers()
+        .get(selected)
+        .and_then(|layer| layer["id"].as_str())
+        .unwrap_or("")
+        .to_owned();
+    let previous_asset = project
+        .layers()
+        .get(selected)
+        .and_then(|layer| layer["asset"].as_str())
+        .unwrap_or("")
+        .to_owned();
+    let generated_asset =
+        if kind == "svg" && fields[2] == format!("{previous_id}.svg") && id != previous_id {
+            Some(unique_asset_name(project, id, Some(selected)))
+        } else {
+            None
+        };
+    if let Some(asset) = &generated_asset {
+        let from = project.root.join("assets").join(&previous_asset);
+        if from.is_file() {
+            fs::rename(from, project.root.join("assets").join(asset))?;
+        }
+    }
     let layer = project
         .layers_mut()
         .get_mut(selected)
@@ -558,8 +658,12 @@ fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()
     layer["type"] = json!(kind);
     layer["rect"] = json!(rect);
     layer["opacity"] = json!(opacity);
-    if !fields[2].is_empty() {
+    if let Some(asset) = generated_asset {
+        layer["asset"] = json!(asset);
+    } else if !fields[2].is_empty() {
         layer["asset"] = json!(fields[2]);
+    } else if !previous_asset.is_empty() {
+        layer.as_object_mut().unwrap().remove("asset");
     }
     if kind == "svg" && !fields[8].is_empty() {
         layer["source"] = json!(fields[8]);
@@ -569,6 +673,26 @@ fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()
     Ok(())
 }
 
+fn unique_asset_name(project: &Project, stem: &str, except: Option<usize>) -> String {
+    for index in 1.. {
+        let name = if index == 1 {
+            format!("{stem}.svg")
+        } else {
+            format!("{stem}-{index}.svg")
+        };
+        if !project.root.join("assets").join(&name).exists()
+            && !project
+                .layers()
+                .iter()
+                .enumerate()
+                .any(|(i, layer)| Some(i) != except && layer["asset"] == name)
+        {
+            return name;
+        }
+    }
+    unreachable!()
+}
+
 pub fn run(root: PathBuf) -> Result<()> {
     let project = Rc::new(RefCell::new(Project::open(root)?));
     let draft = Rc::new(RefCell::new(Vec::new()));
@@ -576,6 +700,7 @@ pub fn run(root: PathBuf) -> Result<()> {
     let transform: Rc<RefCell<Option<Transform>>> = Rc::new(RefCell::new(None));
     let media_rx: Rc<RefCell<Option<mpsc::Receiver<Result<(usize, String, Vec<String>)>>>>> =
         Rc::new(RefCell::new(None));
+    let pending_imports = Rc::new(RefCell::new(VecDeque::<PathBuf>::new()));
     let ui = EditorWindow::new()?;
     if let Some(data) = theme::data_dir() {
         crate::i18n::refresh_async(&data);
@@ -906,6 +1031,52 @@ pub fn run(root: PathBuf) -> Result<()> {
         });
     }
     {
+        let weak = ui.as_weak();
+        ui.on_open_color_picker(move || {
+            if let Some(ui) = weak.upgrade() {
+                set_picker(&ui, parse_color(&ui.get_accent_input()));
+                ui.set_color_picker_open(true);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_picker_hue_changed(move |h| {
+            if let Some(ui) = weak.upgrade() {
+                let color = color_from_hsv(h, ui.get_picker_saturation(), ui.get_picker_value());
+                set_picker(&ui, color);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_picker_sv_changed(move |s, inverse_v| {
+            if let Some(ui) = weak.upgrade() {
+                let color = color_from_hsv(ui.get_picker_hue(), s, 1.0 - inverse_v);
+                set_picker(&ui, color);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_picker_text_changed(move |value| {
+            if value.len() == 7
+                && value.starts_with('#')
+                && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                if let Some(ui) = weak.upgrade() {
+                    let color = parse_color(&value);
+                    let (h, s, v) = color_hsv(color);
+                    ui.set_picker_hue(h);
+                    ui.set_picker_saturation(s);
+                    ui.set_picker_value(v);
+                    ui.set_picker_base(color_from_hsv(h, 1.0, 1.0));
+                    ui.set_color_preview(color);
+                }
+            }
+        });
+    }
+    {
         let project = project.clone();
         let draft = draft.clone();
         let invalid_draft = invalid_draft.clone();
@@ -936,6 +1107,14 @@ pub fn run(root: PathBuf) -> Result<()> {
                     ) {
                         Ok(()) => {
                             invalid_draft.set(false);
+                            let actual = project.borrow().layers()[selected as usize]["asset"]
+                                .as_str()
+                                .unwrap_or("")
+                                .to_owned();
+                            if actual != draft.borrow()[2] {
+                                draft.borrow_mut()[2] = actual.clone();
+                                ui.set_field_asset(actual.into());
+                            }
                             refresh_preview(&ui, &project.borrow());
                         }
                         Err(_) => invalid_draft.set(true),
@@ -1057,10 +1236,19 @@ pub fn run(root: PathBuf) -> Result<()> {
         ui.on_add_layer(move |kind| {
             if let Some(ui) = weak.upgrade() {
                 let mut project = project.borrow_mut();
-                let id = format!("layer-{}", project.layers().len()+1);
+                let mut number = project.layers().len() + 1;
+                while project.layers().iter().any(|layer| layer["id"] == format!("layer-{number}")) { number += 1; }
+                let id = format!("layer-{number}");
                 let mut layer = json!({"id":id,"type":kind.as_str(),"rect":[0.1,0.3,0.8,0.3],"z":project.layers().len(),"opacity":1.0});
                 if kind == "svg" {
+                    layer["asset"] = json!(unique_asset_name(&project, &id, None));
                     layer["source"] = json!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"300\" viewBox=\"0 0 800 300\"><rect width=\"800\" height=\"300\" rx=\"24\" fill=\"{accentDark}\"/></svg>");
+                    if let (Some(asset), Some(source)) = (layer["asset"].as_str(), layer["source"].as_str()) {
+                        if let Err(error) = fs::write(project.root.join("assets").join(asset), source) {
+                            ui.set_status(error.to_string().into());
+                            return;
+                        }
+                    }
                 }
                 project.layers_mut().push(layer);
                 let index = project.layers().len() as i32 - 1;
@@ -1157,6 +1345,35 @@ pub fn run(root: PathBuf) -> Result<()> {
                 ui.set_status(message.into());
             }
         });
+    }
+    {
+        let pending_imports = pending_imports.clone();
+        ui.on_choose_import_files(move || {
+            if let Some(files) = rfd::FileDialog::new().pick_files() {
+                pending_imports.borrow_mut().extend(files);
+            }
+        });
+    }
+    let import_timer = slint::Timer::default();
+    {
+        let pending_imports = pending_imports.clone();
+        let media_rx = media_rx.clone();
+        let weak = ui.as_weak();
+        import_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                if media_rx.borrow().is_some() {
+                    return;
+                }
+                if let (Some(path), Some(ui)) =
+                    (pending_imports.borrow_mut().pop_front(), weak.upgrade())
+                {
+                    ui.set_import_path(path.to_string_lossy().into_owned().into());
+                    ui.invoke_import_asset();
+                }
+            },
+        );
     }
     {
         let project = project.clone();
@@ -1493,6 +1710,55 @@ pub fn run(root: PathBuf) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn svg_name_follows_layer_until_asset_is_edited() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::create_dir_all(temp.path().join("lang"))?;
+        fs::create_dir_all(temp.path().join("assets"))?;
+        fs::write(
+            temp.path().join("profile.json"),
+            r#"{"schema":1,"appearance":{"scenes":[{"layers":[{"id":"layer-1","type":"svg","asset":"layer-1.svg","source":"<svg/>","rect":[0.1,0.1,0.5,0.5],"opacity":1},{"id":"taken","type":"svg","asset":"renamed.svg","rect":[0.1,0.1,0.5,0.5],"opacity":1}]}]}}"#,
+        )?;
+        fs::write(temp.path().join("lang/ru.json"), "{}")?;
+        fs::write(temp.path().join("lang/en.json"), "{}")?;
+        let mut project = Project::open(temp.path().to_path_buf())?;
+        apply(
+            &mut project,
+            0,
+            &[
+                "renamed".into(),
+                "svg".into(),
+                "layer-1.svg".into(),
+                "0.1".into(),
+                "0.1".into(),
+                "0.5".into(),
+                "0.5".into(),
+                "1".into(),
+                "<svg/>".into(),
+            ],
+        )?;
+        assert_eq!(project.layers()[0]["asset"], "renamed-2.svg");
+        project.save()?;
+        assert!(temp.path().join("assets/renamed-2.svg").exists());
+        apply(
+            &mut project,
+            0,
+            &[
+                "again".into(),
+                "svg".into(),
+                "my-own.svg".into(),
+                "0.1".into(),
+                "0.1".into(),
+                "0.5".into(),
+                "0.5".into(),
+                "1".into(),
+                "<svg/>".into(),
+            ],
+        )?;
+        assert_eq!(project.layers()[0]["asset"], "my-own.svg");
+        Ok(())
+    }
 
     #[test]
     fn saves_project_over_existing_files() -> Result<()> {

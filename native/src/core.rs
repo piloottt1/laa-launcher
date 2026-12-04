@@ -270,8 +270,27 @@ pub fn settings(paths: &Paths) -> Settings {
 }
 pub fn save_settings(paths: &Paths, value: &Settings) -> Result<()> {
     fs::create_dir_all(&paths.data)?;
+    let old = crate::theme::load(&paths.data);
+    let _lock = crate::theme::SETTINGS_LOCK.lock().unwrap();
     let dest = paths.data.join("launcher-settings.json");
-    atomic_json(&dest, &serde_json::to_value(value)?)
+    let mut stored = fs::read(&dest)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    for (key, value) in serde_json::to_value(value)?.as_object().unwrap() {
+        stored[key] = value.clone();
+    }
+    if stored.get("accentColor").is_none() {
+        stored["accentColor"] = json!(old.accent_color);
+        stored["ignorePackColor"] = json!(old.ignore_pack_color);
+    }
+    atomic_json(&dest, &stored)?;
+    let old = paths.data.join("launcher-theme.json");
+    if old.is_file() {
+        let _ = fs::remove_file(old);
+    }
+    Ok(())
 }
 
 pub fn pack_state(paths: &Paths) -> Value {
@@ -533,7 +552,13 @@ pub fn prepare_auth(paths: &Paths, config: &AppConfig) -> Result<()> {
     write_config(
         &cfg,
         &[("ElyClientIDOverride", config.ely_client_id.clone())],
-    )
+    )?;
+    // PineconeMC is only a backend here; LAA checks its own updates.
+    fs::write(
+        paths.data.join("prismlauncher_update.cfg"),
+        "auto_check=false\nupdate_interval=86400\n",
+    )?;
+    Ok(())
 }
 pub fn prepare_instance(paths: &Paths, pack: &Pack, java: &Path, memory: u32) -> Result<()> {
     let cfg = paths.instance(pack).join("instance.cfg");

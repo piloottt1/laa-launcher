@@ -110,7 +110,7 @@ export component AppWindow inherits Window {
     in property <Texts> tr;
     property <float> k: Math.min(1.6, Math.min(root.width / 1020px, root.height / 680px));
     property <length> detail-gap: nickname-invalid && !ely-mode ? 20px * k : 0px;
-    callback play(); callback force-stop-game(); callback save-settings(string, int, bool, bool);
+    callback play(); callback force-stop-game(); callback save-settings(string, int, bool, bool); callback nickname-edited(string, int, bool, bool);
     callback accent-changed(string); callback accent-preview(string);
     callback accent-pick-hue(float); callback accent-pick-sv(float, float);
     callback login-ely(); callback cancel-login(); callback open-login-url(); callback copy-login-code(); callback open-pinecone(); callback open-pack-editor(); callback open-discord();
@@ -251,7 +251,7 @@ export component AppWindow inherits Window {
                 Text { x: 0px * root.k; y: 0px * root.k; text: tr.nickname; color: root.accent-is-default ? #cde8ce : root.accent-soft-color; font-size: 10px * root.k; font-weight: 800; }
                 Rectangle { x: 0px * root.k; y: 22px * root.k; width: 560px * root.k; height: 52px * root.k; border-radius: 8px * root.k; border-width: 1px * root.k; border-color: root.nickname-invalid ? #ff816b : root.accent-is-default ? #57715b : root.accent-color.brighter(45%); background: root.accent-is-default ? #0d1e15 : root.accent-color.darker(84%);
                     Text { x: 15px * root.k; y: 0px; width: parent.width - 30px * root.k; height: parent.height; text: root.nickname == "" ? tr.nickname-placeholder : ""; color: root.accent-is-default ? #718777 : root.accent-soft-color; font-size: 14px * root.k; vertical-alignment: center; }
-                    TextInput { x: 15px * root.k; y: 0px * root.k; width: parent.width - 30px * root.k; height: parent.height; text <=> root.nickname; color: white; font-size: 14px * root.k; vertical-alignment: center; edited => { root.nickname-invalid = false; } key-pressed(event) => { if event.text == Key.Escape { root.settings-open = false; root.save-settings(root.nickname, root.memory-mb, root.ely-mode, root.english); return accept; } return reject; } }
+                    TextInput { x: 15px * root.k; y: 0px * root.k; width: parent.width - 30px * root.k; height: parent.height; text <=> root.nickname; color: white; font-size: 14px * root.k; vertical-alignment: center; edited => { root.nickname-invalid = false; root.nickname-edited(root.nickname, root.memory-mb, root.ely-mode, root.english); } key-pressed(event) => { if event.text == Key.Escape { root.settings-open = false; root.save-settings(root.nickname, root.memory-mb, root.ely-mode, root.english); return accept; } return reject; } }
                 }
                 if root.nickname-invalid: Text { x: 0px * root.k; y: 83px * root.k; width: 560px * root.k; text: tr.nickname-error; color: #ff9c87; font-size: 11px * root.k; wrap: word-wrap; }
                 Text { x: 0px * root.k; y: root.nickname-invalid ? 105px * root.k : 83px * root.k; width: 560px * root.k; text: tr.nickname-hint; color: root.accent-is-default ? #9bb9a1 : root.accent-soft-color; font-size: 11px * root.k; wrap: word-wrap; }
