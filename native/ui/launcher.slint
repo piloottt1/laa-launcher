@@ -118,6 +118,9 @@ export component AppWindow inherits Window {
     callback dismiss-activity();
     callback auth-mode-changed(bool);
     callback media-tick();
+    changed login-open => { if (root.login-open) { page-focus.focus(); } }
+    changed activity-open => { if (root.activity-open) { page-focus.focus(); } }
+    changed accent-modal-open => { if (root.accent-modal-open) { page-focus.focus(); } }
     forward-focus: page-focus;
     page-focus := FocusScope {
         width: parent.width; height: parent.height;
@@ -240,15 +243,15 @@ export component AppWindow inherits Window {
                 Rectangle { x: ely-mode ? 282px * root.k : 4px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; border-radius: 7px * root.k; background: root.accent-is-default ? #3b5b44 : root.accent-color.darker(27%);
                     animate x { duration: 200ms; easing: ease-in-out; }
                 }
-                DarkButton { zoom: root.k; x: 4px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: ely-mode ? (root.accent-is-default ? #9fbea4 : root.accent-soft-color) : white; label: tr.offline; active: !ely-mode; clicked => { root.ely-mode = false; root.nickname-invalid = false; root.auth-mode-changed(false); } }
-                DarkButton { zoom: root.k; x: 282px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: ely-mode ? white : (root.accent-is-default ? #9fbea4 : root.accent-soft-color); label: "Ely.by"; active: ely-mode; clicked => { root.ely-mode = true; root.nickname-invalid = false; root.auth-mode-changed(true); } }
+                DarkButton { zoom: root.k; x: 4px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: ely-mode ? (root.accent-is-default ? #9fbea4 : root.accent-soft-color) : white; label: tr.offline; active: !ely-mode; clicked => { root.ely-mode = false; root.nickname-invalid = false; root.auth-mode-changed(false); root.save-settings(root.nickname, root.memory-mb, false, root.english); } }
+                DarkButton { zoom: root.k; x: 282px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: ely-mode ? white : (root.accent-is-default ? #9fbea4 : root.accent-soft-color); label: "Ely.by"; active: ely-mode; clicked => { root.ely-mode = true; root.nickname-invalid = false; root.auth-mode-changed(true); root.save-settings(root.nickname, root.memory-mb, true, root.english); } }
             }
             if !ely-mode: Rectangle {
                 x: 0px * root.k; y: 70px * root.k; width: 560px * root.k; height: 122px * root.k; background: transparent;
                 Text { x: 0px * root.k; y: 0px * root.k; text: tr.nickname; color: root.accent-is-default ? #cde8ce : root.accent-soft-color; font-size: 10px * root.k; font-weight: 800; }
                 Rectangle { x: 0px * root.k; y: 22px * root.k; width: 560px * root.k; height: 52px * root.k; border-radius: 8px * root.k; border-width: 1px * root.k; border-color: root.nickname-invalid ? #ff816b : root.accent-is-default ? #57715b : root.accent-color.brighter(45%); background: root.accent-is-default ? #0d1e15 : root.accent-color.darker(84%);
                     Text { x: 15px * root.k; y: 0px; width: parent.width - 30px * root.k; height: parent.height; text: root.nickname == "" ? tr.nickname-placeholder : ""; color: root.accent-is-default ? #718777 : root.accent-soft-color; font-size: 14px * root.k; vertical-alignment: center; }
-                    TextInput { x: 15px * root.k; y: 0px * root.k; width: parent.width - 30px * root.k; height: parent.height; text <=> root.nickname; color: white; font-size: 14px * root.k; vertical-alignment: center; edited => { root.nickname-invalid = false; } }
+                    TextInput { x: 15px * root.k; y: 0px * root.k; width: parent.width - 30px * root.k; height: parent.height; text <=> root.nickname; color: white; font-size: 14px * root.k; vertical-alignment: center; edited => { root.nickname-invalid = false; } key-pressed(event) => { if event.text == Key.Escape { root.settings-open = false; root.save-settings(root.nickname, root.memory-mb, root.ely-mode, root.english); return accept; } return reject; } }
                 }
                 if root.nickname-invalid: Text { x: 0px * root.k; y: 83px * root.k; width: 560px * root.k; text: tr.nickname-error; color: #ff9c87; font-size: 11px * root.k; wrap: word-wrap; }
                 Text { x: 0px * root.k; y: root.nickname-invalid ? 105px * root.k : 83px * root.k; width: 560px * root.k; text: tr.nickname-hint; color: root.accent-is-default ? #9bb9a1 : root.accent-soft-color; font-size: 11px * root.k; wrap: word-wrap; }
@@ -331,7 +334,7 @@ export component AppWindow inherits Window {
                 Text { x: 13px * root.k; text: root.accent-draft; color: white; font-size: 12px * root.k; font-weight: 800; vertical-alignment: center; }
             }
             Rectangle { x: 24px * root.k; y: 395px * root.k; width: parent.width - 48px * root.k; height: 32px * root.k; border-radius: 8px * root.k; border-width: 1px * root.k; border-color: root.accent-valid ? white : #ff8b78; background: root.accent-is-default ? #0d1e15 : root.accent-color.darker(84%);
-                color-input := TextInput { x: 13px * root.k; width: parent.width - 26px * root.k; height: parent.height; text <=> root.accent-draft; color: white; font-size: 11px * root.k; vertical-alignment: center; edited => { root.ignore-pack-color = true; root.accent-preview(color-input.text); } }
+                color-input := TextInput { x: 13px * root.k; width: parent.width - 26px * root.k; height: parent.height; text <=> root.accent-draft; color: white; font-size: 11px * root.k; vertical-alignment: center; edited => { root.ignore-pack-color = true; root.accent-preview(color-input.text); } key-pressed(event) => { if event.text == Key.Escape { root.ignore-pack-color = root.saved-ignore-pack-color; root.accent-modal-open = false; return accept; } return reject; } }
             }
             if !root.accent-valid: Text { x: 24px * root.k; y: 432px * root.k; text: tr.accent-invalid; color: #ff9c87; font-size: 10px * root.k; }
             Rectangle { x: 24px * root.k; y: 440px * root.k; width: parent.width - 48px * root.k; height: 30px * root.k; background: transparent;
