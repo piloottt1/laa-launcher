@@ -33,6 +33,20 @@ pub fn load_svg(
     values: &HashMap<&str, String>,
     seed: u64,
 ) -> Option<Image> {
+    load_svg_with_reader(source, accent, soft, translations, values, seed, |asset| {
+        std::fs::read(assets.join(asset)).ok()
+    })
+}
+
+pub fn load_svg_with_reader(
+    source: &str,
+    accent: Color,
+    soft: Color,
+    translations: &HashMap<String, String>,
+    values: &HashMap<&str, String>,
+    seed: u64,
+    mut read_asset: impl FnMut(&str) -> Option<Vec<u8>>,
+) -> Option<Image> {
     if source.len() > 256 * 1024 {
         return None;
     }
@@ -79,7 +93,7 @@ pub fn load_svg(
                 "webp" => "image/webp",
                 _ => return None,
             };
-            let bytes = std::fs::read(assets.join(asset)).ok()?;
+            let bytes = read_asset(asset)?;
             if bytes.len() > 4 * 1024 * 1024 {
                 return None;
             }

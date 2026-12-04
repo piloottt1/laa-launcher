@@ -95,21 +95,19 @@ fn zip_text(zip: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<String
     Ok(String::from_utf8(bytes)?)
 }
 
-pub fn asset_dir(paths: &Paths, pack: &Pack) -> std::path::PathBuf {
-    let sha = &pack.v3.as_ref().unwrap().profile.sha256;
-    paths
+pub fn asset_archive(paths: &Paths, pack: &Pack) -> Result<ZipArchive<File>> {
+    let path = paths
         .data
         .join("profiles")
-        .join(&pack.id)
-        .join(sha)
-        .join("assets")
+        .join(format!("{}.laapack", pack.id));
+    Ok(ZipArchive::new(File::open(path)?)?)
 }
 
-fn extract_assets(zip: &mut ZipArchive<File>, root: &Path) -> Result<()> {
+fn validate_asset_entries(zip: &mut ZipArchive<File>) -> Result<()> {
     let mut seen = HashSet::new();
     let mut total = 0u64;
-    for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
+    for index in 0..zip.len() {
+        let entry = zip.by_index(index)?;
         let raw = entry.name().trim_end_matches('/');
         if !safe_path(raw)
             || !seen.insert(raw.to_ascii_lowercase())
@@ -117,20 +115,72 @@ fn extract_assets(zip: &mut ZipArchive<File>, root: &Path) -> Result<()> {
         {
             bail!("invalidPackProfile");
         }
-        if entry.is_dir() || !raw.starts_with("assets/") {
+        if !entry.is_dir() && raw.starts_with("assets/") {
+            total = total
+                .checked_add(entry.size())
+                .context("invalidPackProfile")?;
+            if total > 256 * 1024 * 1024 {
+                bail!("invalidPackProfile");
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn asset_bytes(zip: &mut ZipArchive<File>, asset: &str, limit: u64) -> Option<Vec<u8>> {
+    if !safe_path(asset) {
+        return None;
+    }
+    let entry = zip.by_name(&format!("assets/{asset}")).ok()?;
+    if entry.is_dir()
+        || entry.size() > limit
+        || entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    entry.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+fn cleanup_legacy_asset_cache(paths: &Paths, id: &str) -> Result<()> {
+    let profiles = paths.data.join("profiles");
+    let parent = profiles.join(id);
+    if !parent.is_dir() {
+        return Ok(());
+    }
+    let data = std::fs::canonicalize(&paths.data)?;
+    let profiles = std::fs::canonicalize(profiles)?;
+    let parent = std::fs::canonicalize(parent)?;
+    if profiles.parent() != Some(data.as_path()) || parent.parent() != Some(profiles.as_path()) {
+        bail!("invalidPackProfile");
+    }
+    for item in std::fs::read_dir(&parent)? {
+        let item = item?;
+        let name = item.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.len() != 64
+            || !name.bytes().all(|c| c.is_ascii_hexdigit())
+            || !item.file_type()?.is_dir()
+            || item.file_type()?.is_symlink()
+        {
             continue;
         }
-        total = total
-            .checked_add(entry.size())
-            .context("invalidPackProfile")?;
-        if total > 256 * 1024 * 1024 {
-            bail!("invalidPackProfile");
+        let target = std::fs::canonicalize(item.path())?;
+        if target.parent() != Some(parent.as_path()) {
+            continue;
         }
-        let destination = root.join(raw);
-        std::fs::create_dir_all(destination.parent().unwrap())?;
-        let mut output = File::create(destination)?;
-        std::io::copy(&mut entry, &mut output)?;
+        let entries = std::fs::read_dir(&target)?.collect::<std::io::Result<Vec<_>>>()?;
+        if entries.len() == 1
+            && entries[0].file_name() == "assets"
+            && entries[0].file_type()?.is_dir()
+            && !entries[0].file_type()?.is_symlink()
+            && std::fs::canonicalize(entries[0].path())?.parent() == Some(target.as_path())
+        {
+            std::fs::remove_dir_all(target)?;
+        }
     }
+    let _ = std::fs::remove_dir(parent);
     Ok(())
 }
 
@@ -320,12 +370,7 @@ pub fn load(index: &Value, paths: &Paths, config: &AppConfig) -> Result<Catalog>
         if zip.len() > 5000 {
             bail!("invalidPackProfile");
         }
-        let assets_root = paths
-            .data
-            .join("profiles")
-            .join(id)
-            .join(&manifest.profile.sha256);
-        extract_assets(&mut zip, &assets_root)?;
+        validate_asset_entries(&mut zip)?;
         let profile: Profile =
             serde_json::from_str(&zip_text(&mut zip, "profile.json", 512 * 1024)?)?;
         if profile.schema != 1
@@ -350,6 +395,7 @@ pub fn load(index: &Value, paths: &Paths, config: &AppConfig) -> Result<Catalog>
             translations.insert(lang.clone(), strings);
         }
         validate_profile(&profile, &translations, &mut zip)?;
+        let _ = cleanup_legacy_asset_cache(paths, id);
         let default_strings = &translations[&profile.default_language];
         let name = default_strings
             .get(&profile.name_key)
@@ -433,6 +479,51 @@ pub fn snapshot_archive(path: &Path) -> Result<HashMap<String, String>> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn reads_profile_assets_without_extracting() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("profile.laapack");
+        {
+            let mut writer = zip::ZipWriter::new(File::create(&path)?);
+            writer.start_file(
+                "assets/ui/card.svg",
+                zip::write::SimpleFileOptions::default(),
+            )?;
+            writer.write_all(b"<svg></svg>")?;
+            writer.finish()?;
+        }
+        let mut archive = ZipArchive::new(File::open(&path)?)?;
+        validate_asset_entries(&mut archive)?;
+        assert_eq!(
+            asset_bytes(&mut archive, "ui/card.svg", 1024).unwrap(),
+            b"<svg></svg>"
+        );
+        assert!(asset_bytes(&mut archive, "../card.svg", 1024).is_none());
+        assert!(asset_bytes(&mut archive, "ui/card.svg", 4).is_none());
+        assert!(!temp.path().join("assets").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn removes_only_old_extracted_asset_cache() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = Paths {
+            root: temp.path().to_path_buf(),
+            data: temp.path().join("data"),
+        };
+        let profiles = paths.data.join("profiles/gtnh");
+        let cache = profiles.join("a".repeat(64));
+        std::fs::create_dir_all(cache.join("assets/ui"))?;
+        std::fs::write(cache.join("assets/ui/card.svg"), b"old")?;
+        let project = profiles.join("b".repeat(64));
+        std::fs::create_dir_all(project.join("assets"))?;
+        std::fs::write(project.join("notes.txt"), b"keep")?;
+        cleanup_legacy_asset_cache(&paths, "gtnh")?;
+        assert!(!cache.exists());
+        assert!(project.join("notes.txt").exists());
+        Ok(())
+    }
 
     #[test]
     fn reads_hash_snapshot_and_rejects_duplicate_entries() -> Result<()> {
