@@ -22,7 +22,7 @@ mod update;
 use crate::core::{AppConfig, Catalog, Pack, Paths, Settings};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::io::{BufRead, BufReader};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -310,6 +310,19 @@ fn apply_accent(ui: &AppWindow, paths: &Paths, pack: &Pack) {
     ui.set_accent_soft_color(appearance::soft_color(color));
     ui.set_themed_icon(logo::icon(color, default_green));
 }
+fn apply_initial_accent(ui: &AppWindow, paths: &Paths) {
+    let theme = theme::load(&paths.data);
+    let color = accent::parse(&theme.accent_color)
+        .unwrap_or_else(|| slint::Color::from_rgb_u8(11, 114, 41));
+    let default_green = color == slint::Color::from_rgb_u8(11, 114, 41);
+    ui.set_accent_hex(theme.accent_color.into());
+    ui.set_ignore_pack_color(theme.ignore_pack_color);
+    ui.set_saved_ignore_pack_color(theme.ignore_pack_color);
+    ui.set_accent_color(color);
+    ui.set_accent_is_default(default_green);
+    ui.set_accent_soft_color(appearance::soft_color(color));
+    ui.set_themed_icon(logo::icon(color, default_green));
+}
 fn template_values(
     paths: &Paths,
     pack: &Pack,
@@ -546,6 +559,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let saved = core::settings(&paths);
     let ui = AppWindow::new()?;
+    apply_initial_accent(&ui, &paths);
     ui.set_accent_presets(ModelRc::new(VecModel::from(
         config
             .accent_presets
@@ -624,6 +638,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let catalog: Arc<Mutex<Option<Catalog>>> = Arc::new(Mutex::new(None));
     let english = Arc::new(AtomicBool::new(saved.language == "en"));
     let launch_busy = Arc::new(AtomicBool::new(false));
+    let nickname_revision = Arc::new(AtomicU64::new(0));
     let launch_pending = Arc::new(AtomicBool::new(false));
     let seen_game = Arc::new(AtomicBool::new(false));
     let stop_requested = Arc::new(AtomicBool::new(false));
@@ -939,7 +954,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let config = config.clone();
         let weak = ui.as_weak();
         let english = english.clone();
+        let nickname_revision = nickname_revision.clone();
         ui.on_save_settings(move |nick: SharedString, memory, ely, is_english| {
+            nickname_revision.fetch_add(1, Ordering::SeqCst);
             let value = Settings {
                 nick: nick.to_string(),
                 memory_mb: ((memory / 1024).clamp(2, 16) * 1024) as u32,
@@ -970,6 +987,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = core::sync_pinecone_accounts(&paths);
                 });
             }
+        });
+    }
+    {
+        let paths = paths.clone();
+        let config = config.clone();
+        let nickname_revision = nickname_revision.clone();
+        ui.on_nickname_edited(move |nick, memory, ely, is_english| {
+            let revision = nickname_revision.fetch_add(1, Ordering::SeqCst) + 1;
+            let paths = paths.clone();
+            let config = config.clone();
+            let tracker = nickname_revision.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(450));
+                if tracker.load(Ordering::SeqCst) != revision || ely || !core::valid_nick(&nick) {
+                    return;
+                }
+                let value = Settings {
+                    nick: nick.to_string(),
+                    memory_mb: ((memory / 1024).clamp(2, 16) * 1024) as u32,
+                    auth_mode: "offline".into(),
+                    language: if is_english { "en" } else { "ru" }.into(),
+                };
+                if core::save_settings(&paths, &value).is_ok()
+                    && core::select_account(&paths, &value, &config).is_ok()
+                {
+                    let _ = core::sync_pinecone_accounts(&paths);
+                }
+            });
         });
     }
     {
