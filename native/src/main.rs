@@ -382,7 +382,7 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
         .map(String::as_str)
         .unwrap_or(&pack.name);
     let values = template_values(paths, pack, name, ui.get_memory_mb());
-    let assets = format_v3::asset_dir(paths, pack);
+    let mut archive = format_v3::asset_archive(paths, pack).ok();
     static REGISTERED_FONTS: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
     > = std::sync::OnceLock::new();
@@ -393,9 +393,17 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
             .as_str()
             .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
         {
-            let path = assets.join(asset);
-            if registered.lock().unwrap().insert(path.clone()) {
-                if let Ok(bytes) = std::fs::read(path) {
+            let key = paths
+                .data
+                .join("profiles")
+                .join(&pack.id)
+                .join(&info.profile.sha256)
+                .join(asset);
+            if registered.lock().unwrap().insert(key) {
+                if let Some(bytes) = archive
+                    .as_mut()
+                    .and_then(|zip| format_v3::asset_bytes(zip, asset, 16 * 1024 * 1024))
+                {
                     let mut collection = slint::fontique_012::shared_collection();
                     collection.register_fonts(
                         slint::fontique_012::fontique::Blob::new(std::sync::Arc::new(bytes)),
@@ -451,23 +459,37 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
                     layer["asset"]
                         .as_str()
                         .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
-                        .and_then(|p| std::fs::read_to_string(assets.join(p)).ok())
+                        .and_then(|p| {
+                            archive
+                                .as_mut()
+                                .and_then(|zip| format_v3::asset_bytes(zip, p, 256 * 1024))
+                        })
+                        .and_then(|bytes| String::from_utf8(bytes).ok())
                 });
                 source.and_then(|source| {
-                    appearance::load_svg(
+                    appearance::load_svg_with_reader(
                         &source,
-                        &assets,
                         ui.get_accent_color(),
                         ui.get_accent_soft_color(),
                         strings.unwrap_or(&std::collections::HashMap::new()),
                         &values,
                         ui.get_random_seed() as u64,
+                        |asset| {
+                            archive
+                                .as_mut()
+                                .and_then(|zip| format_v3::asset_bytes(zip, asset, 4 * 1024 * 1024))
+                        },
                     )
                 })
             } else if matches!(kind, "gif" | "video") {
                 media_asset
                     .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
-                    .and_then(|p| slint::Image::load_from_path(&assets.join(p)).ok())
+                    .and_then(|p| {
+                        archive
+                            .as_mut()
+                            .and_then(|zip| format_v3::asset_bytes(zip, p, 32 * 1024 * 1024))
+                    })
+                    .and_then(|bytes| slint::Image::load_from_data(&bytes, None).ok())
             } else {
                 None
             }
