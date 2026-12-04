@@ -37,7 +37,7 @@ Pack Editor загружает свои переводы из `laa-packs/i18n/ed
 
 После сохранения проекта `scripts/export_pack_v3.py` создаёт `.laapack`, `.laahash` и манифест из полного ZIP сборки. Скрипт принимает `--pack-id`, `--version`, `--instance-id`, `--archive`, `--profile-dir`, `--output` и HTTPS ссылки `--archive-url`, `--snapshot-url`, `--profile-url`. Публикуйте артефакты до манифеста; для обновлений добавляйте в `snapshots` подписи всех поддерживаемых предыдущих версий.
 
-`launcher-native.json` обновляется отдельно от сборок. В `assets` ключи платформ: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`. В каждом — HTTPS `url`, `size` и `sha256` ZIP. В ZIP лежат новые бинарники лаунчера, helper, конфиг и PineconeMC. Helper ждёт завершения старого процесса, сохраняет заменяемые файлы в `data/launcher-backups`, не заменяет `data` и `bin/java` и запускает новую версию. При ошибке запуска предыдущие файлы восстанавливаются.
+`launcher-native.json` обновляется отдельно от сборок. В `assets` ключи платформ: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`. В каждом — HTTPS `url`, `size` и `sha256` ZIP. В ZIP лежат новые бинарники лаунчера, helper, конфиг и PineconeMC. Helper ждёт завершения старого процесса, сохраняет заменяемые файлы в `data/launcher-backups`, не заменяет `data` и `bin/java` и запускает новую версию. При ошибке запуска предыдущие файлы восстанавливаются. После успешного запуска новая версия удаляет временные файлы обновления из `data/downloads`, `data/launcher-staging` и `data/launcher-backups`; файлы сборок в `downloads` сохраняются.
 
 ## Состояние платформ
 
