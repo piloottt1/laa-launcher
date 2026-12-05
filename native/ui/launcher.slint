@@ -2,7 +2,7 @@ import "assets/Manrope.ttf";
 import "assets/Unbounded.ttf";
 
 export struct PackView { id: string, name: string, subtitle: string, description: string, version: string, installed-version: string, installed: bool }
-export struct CardLayer { picture: image, x: float, y: float, w: float, h: float, opacity: float }
+export struct CardLayer { picture: image, x: float, y: float, w: float, h: float, opacity: float, video-key: string, player: bool, paused: bool, muted: bool }
 export struct AccentPreset { hex: string, color: color }
 export struct Texts {
     packs: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
@@ -118,6 +118,7 @@ export component AppWindow inherits Window {
     callback dismiss-activity();
     callback auth-mode-changed(bool);
     callback media-tick();
+    callback video-control(string, int);
     changed login-open => { if (root.login-open) { page-focus.focus(); } }
     changed activity-open => { if (root.activity-open) { page-focus.focus(); } }
     changed accent-modal-open => { if (root.accent-modal-open) { page-focus.focus(); } }
@@ -141,7 +142,7 @@ export component AppWindow inherits Window {
             return reject;
         }
     Timer { interval: 16ms; running: root.activity-open && !root.activity-error; triggered => { root.spinner-step = Math.mod(root.spinner-step + 1, 60); } }
-    Timer { interval: 50ms; running: root.has-media && !root.settings-open; triggered => { root.media-tick(); } }
+    Timer { interval: 40ms; running: root.has-media && !root.settings-open; triggered => { root.media-tick(); } }
 
     Rectangle { width: parent.width; height: parent.height; background: root.accent-is-default ? @linear-gradient(155deg, #005b0c 0%, #007b0b 57%, #00bf13 100%) : @linear-gradient(155deg, root.accent-color.darker(73%) 0%, root.accent-color.darker(52%) 57%, root.accent-color.darker(30%) 100%); animate background { duration: 450ms; } }
     canvas := Rectangle {
@@ -213,6 +214,17 @@ export component AppWindow inherits Window {
             width: parent.width * layer.w; height: parent.height * layer.h;
             background: transparent; opacity: layer.opacity;
             Image { width: parent.width; height: parent.height; source: layer.picture; image-fit: cover; }
+            if layer.player: Rectangle {
+                x: 8px * root.k; y: parent.height - 34px * root.k;
+                width: 96px * root.k; height: 27px * root.k;
+                border-radius: 7px * root.k; background: #071b12d9;
+                Text { x: 0px; width: 32px * root.k; height: parent.height; text: layer.paused ? "▶" : "Ⅱ"; color: white; font-size: 15px * root.k; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { x: 0px; width: 32px * root.k; height: parent.height; mouse-cursor: pointer; clicked => { root.video-control(layer.video-key, 0); } }
+                Text { x: 32px * root.k; width: 32px * root.k; height: parent.height; text: layer.muted ? "×" : "♪"; color: white; font-size: 17px * root.k; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { x: 32px * root.k; width: 32px * root.k; height: parent.height; mouse-cursor: pointer; clicked => { root.video-control(layer.video-key, 1); } }
+                Text { x: 64px * root.k; width: 32px * root.k; height: parent.height; text: "↻"; color: white; font-size: 19px * root.k; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { x: 64px * root.k; width: 32px * root.k; height: parent.height; mouse-cursor: pointer; clicked => { root.video-control(layer.video-key, 2); } }
+            }
         }
     }
     Rectangle {

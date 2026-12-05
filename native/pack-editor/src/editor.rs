@@ -10,8 +10,6 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs;
-use std::fs::File;
-use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -23,39 +21,14 @@ fn import_media(source: &std::path::Path, project_root: &std::path::Path) -> Res
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let is_gif = ext == "gif";
-    let temp = tempfile::tempdir()?;
-    let suffix = if is_gif { "png" } else { "jpg" };
-    let pattern = temp.path().join(format!("frame-%04d.{suffix}"));
-    let process = std::process::Command::new("ffmpeg")
-        .args(["-nostdin", "-loglevel", "error", "-i"])
-        .arg(source)
-        .args([
-            "-t",
-            "12",
-            "-vf",
-            "fps=10,scale=1024:-2:force_original_aspect_ratio=decrease",
-            "-frames:v",
-            "120",
-        ])
-        .arg(&pattern)
-        .output()
-        .context("FFmpeg is required for GIF/video import")?;
-    if !process.status.success() {
-        bail!("FFmpeg: {}", String::from_utf8_lossy(&process.stderr));
+    if !crate::media::supported(&format!("file.{ext}")) {
+        bail!("Unsupported media format");
     }
-    let mut frames = fs::read_dir(temp.path())?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .collect::<Vec<_>>();
-    frames.sort();
-    if frames.is_empty() {
-        bail!("No frames generated");
+    if fs::metadata(source)?.len() > crate::media::MAX_MEDIA_BYTES {
+        bail!("Media file is too large");
     }
-    let total = frames.iter().try_fold(0u64, |sum, p| {
-        Ok::<u64, std::io::Error>(sum + fs::metadata(p)?.len())
-    })?;
-    if total > crate::media::MAX_MEDIA_BYTES as u64 {
-        bail!("Media exceeds 64 MB");
+    if !crate::media::valid_video(source) {
+        bail!("FFmpeg could not decode this video");
     }
     let media_dir = project_root.join("assets/media");
     fs::create_dir_all(&media_dir)?;
@@ -63,24 +36,20 @@ fn import_media(source: &std::path::Path, project_root: &std::path::Path) -> Res
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("clip");
-    let name = format!("{}-{}.laamedia", stem, uuid::Uuid::new_v4());
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let name = format!("{}-{}.{}", stem, uuid::Uuid::new_v4(), ext);
     let final_path = media_dir.join(&name);
     let partial = media_dir.join(format!("{name}.part"));
-    let result = (|| -> Result<()> {
-        let mut writer = zip::ZipWriter::new(File::create(&partial)?);
-        for frame in &frames {
-            writer.start_file(
-                frame.file_name().unwrap().to_string_lossy(),
-                zip::write::SimpleFileOptions::default()
-                    .compression_method(zip::CompressionMethod::Stored),
-            )?;
-            let bytes = fs::read(frame)?;
-            writer.write_all(&bytes)?;
-        }
-        writer.finish()?;
-        fs::rename(&partial, &final_path)?;
-        Ok(())
-    })();
+    let result = fs::copy(source, &partial).and_then(|_| fs::rename(&partial, &final_path));
     if result.is_err() {
         let _ = fs::remove_file(&partial);
     }
@@ -127,7 +96,6 @@ struct Project {
     en: Value,
     active_scene: usize,
     preview_seed: u64,
-    preview_frame: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -250,8 +218,7 @@ impl Project {
                 let mislabelled = matches!(layer["type"].as_str(), Some("video" | "gif"))
                     && layer["asset"]
                         .as_str()
-                        .is_some_and(|asset| asset.to_ascii_lowercase().ends_with(".svg"))
-                    && layer["frames"].as_array().is_none_or(Vec::is_empty);
+                        .is_some_and(|asset| asset.to_ascii_lowercase().ends_with(".svg"));
                 if mislabelled {
                     layer["type"] = json!("svg");
                     repaired = true;
@@ -277,7 +244,6 @@ impl Project {
             en,
             active_scene: 0,
             preview_seed: 1,
-            preview_frame: 0,
         })
     }
     fn scenes(&self) -> &Vec<Value> {
@@ -474,12 +440,7 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                         .collect()
                 })
                 .unwrap_or_default();
-            let image_asset =
-                if matches!(kind, "gif" | "video") && layer["asset"].as_str().is_none() {
-                    layer["frames"][0].as_str()
-                } else {
-                    layer["asset"].as_str()
-                };
+            let image_asset = layer["asset"].as_str();
             let image = if kind == "svg" {
                 let source = layer["source"].as_str().map(str::to_owned).or_else(|| {
                     image_asset
@@ -497,17 +458,26 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                         project.preview_seed,
                     )
                 })
-            } else if matches!(kind, "gif" | "video")
-                && image_asset.is_some_and(|p| p.ends_with(".laamedia"))
-            {
+            } else if matches!(kind, "gif" | "video") {
                 image_asset
+                    .filter(|p| {
+                        crate::media::supported(p)
+                            && !p.contains("..")
+                            && !p.contains('\\')
+                            && !p.starts_with('/')
+                    })
                     .and_then(|p| {
-                        crate::media::frame_from_file(
-                            &project.root.join("assets").join(p),
-                            project.preview_frame,
+                        crate::media::frame(
+                            &format!("{}:{p}", project.root.display()),
+                            || {
+                                Some(crate::media::MediaSource::File(
+                                    project.root.join("assets").join(p),
+                                ))
+                            },
+                            true,
+                            false,
                         )
                     })
-                    .and_then(|bytes| slint::Image::load_from_data(&bytes, None).ok())
             } else {
                 image_asset
                     .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
@@ -579,6 +549,13 @@ fn refresh_layer_fields(
     ui.set_field_h(fields[6].clone().into());
     ui.set_field_opacity(fields[7].clone().into());
     ui.set_field_svg_source(fields[8].clone().into());
+    ui.set_field_player(
+        project
+            .layers()
+            .get(selected as usize)
+            .and_then(|layer| layer["player"].as_bool())
+            .unwrap_or(false),
+    );
     *draft.borrow_mut() = fields;
 }
 
@@ -911,7 +888,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                 return;
             };
             let lower = asset.path.to_ascii_lowercase();
-            if !lower.ends_with(".svg") && !lower.ends_with(".laamedia") {
+            if !lower.ends_with(".svg") && !crate::media::supported(&lower) {
                 ui.set_status(crate::i18n::message("choose_svg_asset").into());
                 return;
             }
@@ -1249,6 +1226,24 @@ pub fn run(root: PathBuf) -> Result<()> {
     }
     {
         let project = project.clone();
+        let weak = ui.as_weak();
+        ui.on_player_changed(move |enabled| {
+            let Some(ui) = weak.upgrade() else { return };
+            let selected = ui.get_selected_layer();
+            if selected < 0 {
+                return;
+            }
+            let mut project = project.borrow_mut();
+            if let Some(layer) = project.layers_mut().get_mut(selected as usize) {
+                if layer["type"] == "video" {
+                    layer["player"] = json!(enabled);
+                }
+            }
+            refresh_preview(&ui, &project);
+        });
+    }
+    {
+        let project = project.clone();
         let transform = transform.clone();
         let weak = ui.as_weak();
         ui.on_begin_transform(move |x, y| {
@@ -1485,7 +1480,7 @@ pub fn run(root: PathBuf) -> Result<()> {
         let weak = ui.as_weak();
         import_timer.start(
             slint::TimerMode::Repeated,
-            Duration::from_millis(100),
+            Duration::from_millis(40),
             move || {
                 if media_rx.borrow().is_some() {
                     return;
@@ -1528,7 +1523,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                     let project_root = project.borrow().root.clone();
                     let (tx, rx) = mpsc::channel();
                     *media_rx.borrow_mut() = Some(rx);
-                    ui.set_status(crate::i18n::message("preparing_frames").into());
+                    ui.set_status(crate::i18n::message("checking_video").into());
                     std::thread::spawn(move || {
                         let _ = tx.send(import_media(&source, &project_root));
                     });
@@ -1616,13 +1611,12 @@ pub fn run(root: PathBuf) -> Result<()> {
                 if ui.get_editor_tab() != 0 {
                     return;
                 }
-                let mut project = project.borrow_mut();
+                let project = project.borrow();
                 if project
                     .layers()
                     .iter()
                     .any(|layer| matches!(layer["type"].as_str(), Some("video" | "gif")))
                 {
-                    project.preview_frame = project.preview_frame.wrapping_add(1);
                     refresh_preview(&ui, &project);
                 }
             },
@@ -1794,7 +1788,7 @@ mod tests {
         fs::create_dir_all(temp.path().join("lang"))?;
         fs::write(temp.path().join("lang/ru.json"), "{}")?;
         fs::write(temp.path().join("lang/en.json"), "{}")?;
-        let original = r#"{"schema":1,"appearance":{"scenes":[{"layers":[{"id":"headline","type":"video","asset":"ui/headline.svg"},{"id":"actual","type":"video","asset":"media/clip.laamedia"}]}]}}"#;
+        let original = r#"{"schema":1,"appearance":{"scenes":[{"layers":[{"id":"headline","type":"video","asset":"ui/headline.svg"},{"id":"actual","type":"video","asset":"media/clip.mp4"}]}]}}"#;
         fs::write(temp.path().join("profile.json"), original)?;
         let project = Project::open(temp.path().to_path_buf())?;
         assert_eq!(project.layers()[0]["type"], "svg");
@@ -1820,7 +1814,7 @@ mod tests {
             return Ok(());
         }
         let temp = tempfile::tempdir()?;
-        let source = temp.path().join("sample.avi");
+        let source = temp.path().join("sample.mp4");
         let output = std::process::Command::new("ffmpeg")
             .args([
                 "-nostdin",
@@ -1831,9 +1825,9 @@ mod tests {
                 "-i",
                 "testsrc2=size=64x64:rate=10",
                 "-t",
-                "0.5",
+                "13",
                 "-c:v",
-                "mjpeg",
+                "mpeg4",
             ])
             .arg(&source)
             .output()?;
@@ -1843,14 +1837,10 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         let asset = import_media(&source, temp.path())?;
-        assert!(asset.ends_with(".laamedia"));
+        assert!(asset.ends_with(".mp4"));
         let media_path = temp.path().join("assets").join(asset);
-        let bytes = fs::read(&media_path)?;
-        assert_eq!(crate::media::frame_count(&bytes), Some(5));
-        assert_ne!(
-            crate::media::frame_from_file(&media_path, 0),
-            crate::media::frame_from_file(&media_path, 1)
-        );
+        assert_eq!(fs::read(&media_path)?, fs::read(&source)?);
+        assert!(crate::media::valid_video(&media_path));
         assert_eq!(fs::read_dir(media_path.parent().unwrap())?.count(), 1);
         Ok(())
     }

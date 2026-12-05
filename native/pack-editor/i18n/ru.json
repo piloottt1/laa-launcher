@@ -62,7 +62,7 @@
   "missing_file_path": "Укажи путь к файлу",
   "select_media_layer": "Выбери слой и файл GIF/видео",
   "import_running": "Импорт уже выполняется",
-  "preparing_frames": "Подготавливаю кадры…",
+  "checking_video": "Проверяю видео…",
   "frames_imported": "Кадры импортированы",
   "missing_profile": "В папке нет profile.json",
   "unsaved_title": "Сохранить изменения?",
@@ -79,5 +79,6 @@
   "built_in": "Встроенный",
   "saved_project": "Сохранено: {path}",
   "file_imported": "Файл импортирован",
-  "invalid_color": "Цвет должен быть в формате #RRGGBB"
+  "invalid_color": "Цвет должен быть в формате #RRGGBB",
+  "video_player": "Показывать плеер"
 }
