@@ -11,6 +11,8 @@ mod game_process;
 mod java_runtime;
 #[path = "../shared/logo.rs"]
 mod logo;
+#[path = "../shared/media.rs"]
+mod media;
 mod self_update;
 #[path = "../shared/template.rs"]
 mod template;
@@ -443,17 +445,18 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
             }
             let kind = layer["type"].as_str().unwrap_or("");
             has_media |= matches!(kind, "gif" | "video");
-            let media_asset = if matches!(kind, "gif" | "video") {
-                layer["frames"].as_array().and_then(|frames| {
-                    if frames.is_empty() {
-                        return None;
-                    }
-                    let fps = layer["fps"].as_u64().unwrap_or(10).clamp(1, 20);
-                    frames[((frame_tick * fps / 20) as usize) % frames.len()].as_str()
-                })
-            } else {
-                layer["asset"].as_str()
-            };
+            let media_asset =
+                if matches!(kind, "gif" | "video") && layer["asset"].as_str().is_none() {
+                    layer["frames"].as_array().and_then(|frames| {
+                        if frames.is_empty() {
+                            return None;
+                        }
+                        let fps = layer["fps"].as_u64().unwrap_or(10).clamp(1, 20);
+                        frames[((frame_tick * fps / 20) as usize) % frames.len()].as_str()
+                    })
+                } else {
+                    layer["asset"].as_str()
+                };
             let picture = if kind == "svg" {
                 let source = layer["source"].as_str().map(str::to_owned).or_else(|| {
                     layer["asset"]
@@ -481,6 +484,22 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
                         },
                     )
                 })
+            } else if matches!(kind, "gif" | "video")
+                && media_asset.is_some_and(|p| p.ends_with(".laamedia"))
+            {
+                media_asset
+                    .and_then(|p| {
+                        archive.as_mut().and_then(|zip| {
+                            format_v3::asset_bytes(zip, p, media::MAX_MEDIA_BYTES as u64)
+                        })
+                    })
+                    .and_then(|data| {
+                        let frames = media::frame_count(&data)?;
+                        let fps = layer["fps"].as_u64().unwrap_or(10).clamp(1, 20);
+                        let frame = ((frame_tick * fps / 20) as usize) % frames;
+                        media::frame_bytes(&data, frame)
+                    })
+                    .and_then(|bytes| slint::Image::load_from_data(&bytes, None).ok())
             } else if matches!(kind, "gif" | "video") {
                 media_asset
                     .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
@@ -678,6 +697,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             loop {
                 let pids = game_process::running(&mut system, &paths.data);
+                let mut launch_timed_out = false;
                 if !pids.is_empty() {
                     seen_game.store(true, Ordering::SeqCst);
                     if stop_requested.load(Ordering::SeqCst) {
@@ -692,15 +712,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let timeout = if stop_requested.load(Ordering::SeqCst) {
                         30
                     } else {
-                        300
+                        900
                     };
                     if elapsed.is_some_and(|elapsed| elapsed >= Duration::from_secs(timeout)) {
                         launch_pending.store(false, Ordering::SeqCst);
                         stop_requested.store(false, Ordering::SeqCst);
                         *pending_since.lock().unwrap() = None;
+                        launch_timed_out = true;
                     }
                 }
                 let active = !pids.is_empty() || launch_pending.load(Ordering::SeqCst);
+                let game_detected = !pids.is_empty() && launch_pending.load(Ordering::SeqCst);
                 let stopping = active && stop_requested.load(Ordering::SeqCst);
                 let weak = weak.clone();
                 let paths_ui = paths.clone();
@@ -709,6 +731,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let was_running = ui.get_game_running();
                         ui.set_game_running(active);
                         ui.set_game_stopping(stopping);
+                        if game_detected && ui.get_activity_open() && !ui.get_activity_error() {
+                            ui.set_activity_open(false);
+                            ui.set_status(
+                                core::tr(
+                                    &paths_ui,
+                                    if ui.get_english() { "en" } else { "ru" },
+                                    "gameReady",
+                                    &[],
+                                )
+                                .into(),
+                            );
+                        }
+                        if launch_timed_out {
+                            ui.set_activity_title(
+                                core::tr(
+                                    &paths_ui,
+                                    if ui.get_english() { "en" } else { "ru" },
+                                    "actionFailed",
+                                    &[],
+                                )
+                                .into(),
+                            );
+                            ui.set_activity_message(
+                                core::tr(
+                                    &paths_ui,
+                                    if ui.get_english() { "en" } else { "ru" },
+                                    "gameStartTimedOut",
+                                    &[],
+                                )
+                                .into(),
+                            );
+                            ui.set_activity_error(true);
+                            ui.set_activity_open(true);
+                        }
                         if was_running && !active && !ui.get_busy() {
                             ui.set_status(auth_status(&ui, &paths_ui).into());
                         }
@@ -1209,15 +1265,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(()) => {
                         launch_pending.store(true, Ordering::SeqCst);
                         *pending_since.lock().unwrap() = Some(Instant::now());
-                        report(
+                        show_activity(
                             &weak,
-                            core::tr(&paths, language(&english), "started", &[]),
+                            core::tr(&paths, language(&english), "waitingForGame", &[]),
+                            core::tr(&paths, language(&english), "firstLaunchHint", &[]),
                             false,
                         );
                         let weak_running = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(ui) = weak_running.upgrade() {
                                 ui.set_game_running(true);
+                                ui.set_busy(false);
                             }
                         });
                         if let Some(c) = catalog_ref.lock().unwrap().as_ref() {
