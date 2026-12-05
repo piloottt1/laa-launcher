@@ -236,9 +236,37 @@ struct Transform {
 
 impl Project {
     fn open(root: PathBuf) -> Result<Self> {
-        let profile: Value = serde_json::from_slice(&fs::read(root.join("profile.json"))?)?;
+        let mut profile: Value = serde_json::from_slice(&fs::read(root.join("profile.json"))?)?;
         if profile["schema"] != 1 || !profile["appearance"]["scenes"][0]["layers"].is_array() {
             bail!("Invalid profile.json");
+        }
+        let mut repaired = false;
+        for scene in profile["appearance"]["scenes"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            for layer in scene["layers"].as_array_mut().into_iter().flatten() {
+                let mislabelled = matches!(layer["type"].as_str(), Some("video" | "gif"))
+                    && layer["asset"]
+                        .as_str()
+                        .is_some_and(|asset| asset.to_ascii_lowercase().ends_with(".svg"))
+                    && layer["frames"].as_array().is_none_or(Vec::is_empty);
+                if mislabelled {
+                    layer["type"] = json!("svg");
+                    repaired = true;
+                }
+            }
+        }
+        if repaired {
+            let source = root.join("profile.json");
+            let backup = root.join("profile.before-video-import-fix.json");
+            if !backup.exists() {
+                fs::copy(&source, &backup)?;
+            }
+            let pending = root.join("profile.json.tmp");
+            fs::write(&pending, serde_json::to_vec_pretty(&profile)?)?;
+            fs::rename(pending, source)?;
         }
         let ru = serde_json::from_slice(&fs::read(root.join("lang/ru.json"))?)?;
         let en = serde_json::from_slice(&fs::read(root.join("lang/en.json"))?)?;
@@ -1759,6 +1787,28 @@ pub fn run(root: PathBuf) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repairs_svg_layers_mislabelled_by_old_video_import() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::create_dir_all(temp.path().join("lang"))?;
+        fs::write(temp.path().join("lang/ru.json"), "{}")?;
+        fs::write(temp.path().join("lang/en.json"), "{}")?;
+        let original = r#"{"schema":1,"appearance":{"scenes":[{"layers":[{"id":"headline","type":"video","asset":"ui/headline.svg"},{"id":"actual","type":"video","asset":"media/clip.laamedia"}]}]}}"#;
+        fs::write(temp.path().join("profile.json"), original)?;
+        let project = Project::open(temp.path().to_path_buf())?;
+        assert_eq!(project.layers()[0]["type"], "svg");
+        assert_eq!(project.layers()[1]["type"], "video");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("profile.before-video-import-fix.json"))?,
+            original
+        );
+        assert_eq!(
+            Project::open(temp.path().to_path_buf())?.layers()[0]["type"],
+            "svg"
+        );
+        Ok(())
+    }
 
     #[test]
     fn video_import_creates_one_asset_without_changing_layers() -> Result<()> {
