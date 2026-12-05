@@ -367,8 +367,9 @@ fn template_values(
         ("runtime.memoryGb", memory),
     ])
 }
-fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
+fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, _frame_tick: u64) {
     let Some(info) = &pack.v3 else {
+        media::clear();
         ui.set_custom_card(false);
         ui.set_has_media(false);
         ui.set_card_layers(ModelRc::new(VecModel::from(Vec::<CardLayer>::new())));
@@ -385,6 +386,8 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
         .unwrap_or(&pack.name);
     let values = template_values(paths, pack, name, ui.get_memory_mb());
     let mut archive = format_v3::asset_archive(paths, pack).ok();
+    let video_prefix = format!("{}:{}:", pack.id, info.profile.sha256);
+    media::retain(&video_prefix);
     static REGISTERED_FONTS: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
     > = std::sync::OnceLock::new();
@@ -445,18 +448,7 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
             }
             let kind = layer["type"].as_str().unwrap_or("");
             has_media |= matches!(kind, "gif" | "video");
-            let media_asset =
-                if matches!(kind, "gif" | "video") && layer["asset"].as_str().is_none() {
-                    layer["frames"].as_array().and_then(|frames| {
-                        if frames.is_empty() {
-                            return None;
-                        }
-                        let fps = layer["fps"].as_u64().unwrap_or(10).clamp(1, 20);
-                        frames[((frame_tick * fps / 20) as usize) % frames.len()].as_str()
-                    })
-                } else {
-                    layer["asset"].as_str()
-                };
+            let media_asset = layer["asset"].as_str();
             let picture = if kind == "svg" {
                 let source = layer["source"].as_str().map(str::to_owned).or_else(|| {
                     layer["asset"]
@@ -484,31 +476,26 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
                         },
                     )
                 })
-            } else if matches!(kind, "gif" | "video")
-                && media_asset.is_some_and(|p| p.ends_with(".laamedia"))
-            {
-                media_asset
-                    .and_then(|p| {
-                        archive.as_mut().and_then(|zip| {
-                            format_v3::asset_bytes(zip, p, media::MAX_MEDIA_BYTES as u64)
-                        })
-                    })
-                    .and_then(|data| {
-                        let frames = media::frame_count(&data)?;
-                        let fps = layer["fps"].as_u64().unwrap_or(10).clamp(1, 20);
-                        let frame = ((frame_tick * fps / 20) as usize) % frames;
-                        media::frame_bytes(&data, frame)
-                    })
-                    .and_then(|bytes| slint::Image::load_from_data(&bytes, None).ok())
             } else if matches!(kind, "gif" | "video") {
                 media_asset
                     .filter(|p| !p.contains("..") && !p.contains('\\') && !p.starts_with('/'))
                     .and_then(|p| {
-                        archive
-                            .as_mut()
-                            .and_then(|zip| format_v3::asset_bytes(zip, p, 32 * 1024 * 1024))
+                        let key = format!("{video_prefix}{p}");
+                        media::frame(
+                            &key,
+                            || {
+                                Some(media::MediaSource::Archive {
+                                    path: paths
+                                        .data
+                                        .join("profiles")
+                                        .join(format!("{}.laapack", pack.id)),
+                                    asset: p.to_owned(),
+                                })
+                            },
+                            !layer["player"].as_bool().unwrap_or(false),
+                            layer["player"].as_bool().unwrap_or(false),
+                        )
                     })
-                    .and_then(|bytes| slint::Image::load_from_data(&bytes, None).ok())
             } else {
                 None
             }
@@ -522,6 +509,18 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, frame_tick: u64) {
                     w: coords[2],
                     h: coords[3],
                     opacity: layer["opacity"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32,
+                    video_key: media_asset
+                        .filter(|_| matches!(kind, "gif" | "video"))
+                        .map(|p| format!("{video_prefix}{p}"))
+                        .unwrap_or_default()
+                        .into(),
+                    player: kind == "video" && layer["player"].as_bool().unwrap_or(false),
+                    paused: media_asset
+                        .map(|p| media::state(&format!("{video_prefix}{p}")).0)
+                        .unwrap_or(false),
+                    muted: media_asset
+                        .map(|p| media::state(&format!("{video_prefix}{p}")).1)
+                        .unwrap_or(false),
                 },
             ));
         }
@@ -1065,6 +1064,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|c| c.packs.get(ui.get_selected_index() as usize))
                 {
                     update_card(&ui, &paths, pack, tick.get());
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let catalog_ref = catalog.clone();
+        let paths = paths.clone();
+        ui.on_video_control(move |key, action| {
+            let key = key.as_str();
+            match action {
+                0 => media::pause(key, !media::state(key).0),
+                1 => media::muted(key, !media::state(key).1),
+                2 => media::restart(key),
+                _ => return,
+            }
+            if let Some(ui) = weak.upgrade() {
+                if let Some(pack) = catalog_ref
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|c| c.packs.get(ui.get_selected_index() as usize))
+                {
+                    update_card(&ui, &paths, pack, 0);
                 }
             }
         });

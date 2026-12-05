@@ -119,7 +119,7 @@ fn validate_asset_entries(zip: &mut ZipArchive<File>) -> Result<()> {
             total = total
                 .checked_add(entry.size())
                 .context("invalidPackProfile")?;
-            if total > 256 * 1024 * 1024 {
+            if total > crate::media::MAX_MEDIA_BYTES + 256 * 1024 * 1024 {
                 bail!("invalidPackProfile");
             }
         }
@@ -275,33 +275,18 @@ fn validate_profile(
                     }
                 }
                 "gif" | "video" => {
-                    if !layer["fps"]
-                        .as_u64()
-                        .is_some_and(|fps| (1..=20).contains(&fps))
-                    {
+                    if layer["player"].as_bool().is_none() && !layer["player"].is_null() {
                         bail!("invalidPackProfile");
                     }
-                    if let Some(asset) = layer["asset"].as_str() {
-                        if !safe_path(asset) || !asset.ends_with(".laamedia") {
-                            bail!("invalidPackProfile");
-                        }
-                        let data = asset_bytes(zip, asset, crate::media::MAX_MEDIA_BYTES as u64)
-                            .context("invalidPackProfile")?;
-                        if crate::media::frame_count(&data).is_none() {
-                            bail!("invalidPackProfile");
-                        }
-                    } else {
-                        let frames = layer["frames"].as_array().context("invalidPackProfile")?;
-                        if frames.is_empty() || frames.len() > 300 {
-                            bail!("invalidPackProfile");
-                        }
-                        for frame in frames {
-                            let asset = frame.as_str().context("invalidPackProfile")?;
-                            if !safe_path(asset) || zip.by_name(&format!("assets/{asset}")).is_err()
-                            {
-                                bail!("invalidPackProfile");
-                            }
-                        }
+                    let asset = layer["asset"].as_str().context("invalidPackProfile")?;
+                    if !safe_path(asset) || !crate::media::supported(asset) {
+                        bail!("invalidPackProfile");
+                    }
+                    let entry = zip
+                        .by_name(&format!("assets/{asset}"))
+                        .context("invalidPackProfile")?;
+                    if entry.size() > crate::media::MAX_MEDIA_BYTES {
+                        bail!("invalidPackProfile");
                     }
                 }
                 _ => bail!("invalidPackProfile"),

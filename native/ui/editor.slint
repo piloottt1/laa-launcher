@@ -126,6 +126,7 @@ export component EditorWindow inherits Window {
     in-out property <string> field-h: "";
     in-out property <string> field-opacity: "";
     in-out property <string> field-svg-source: "";
+    in-out property <bool> field-player: false;
     in-out property <string> import-path: "";
     in-out property <bool> asset-picker-open: false;
     in-out property <bool> snap-to-grid: false;
@@ -146,6 +147,7 @@ export component EditorWindow inherits Window {
     callback import-asset();
     callback choose-import-files();
     callback field-edited(int, string);
+    callback player-changed(bool);
     callback accent-edited(string);
     callback open-color-picker();
     callback picker-hue-changed(float);
@@ -309,6 +311,7 @@ export component EditorWindow inherits Window {
         EditorField { accent: root.theme-accent; x: 18px; y: 244px; label: I18n.translate("width"); value <=> root.field-w; changed(value) => { root.field-edited(5, value); } copied(value) => { root.copy-value(value); } }
         EditorField { accent: root.theme-accent; x: 201px; y: 244px; label: I18n.translate("height"); value <=> root.field-h; changed(value) => { root.field-edited(6, value); } copied(value) => { root.copy-value(value); } }
         EditorField { accent: root.theme-accent; x: 18px; y: 308px; label: I18n.translate("opacity"); value <=> root.field-opacity; changed(value) => { root.field-edited(7, value); } copied(value) => { root.copy-value(value); } }
+        if root.field-type == "video": DarkButton { x: 18px; y: 370px; width: 354px; height: 42px; idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); label: (root.field-player ? "✓  " : "○  ") + I18n.translate("video_player"); clicked => { root.field-player = !root.field-player; root.player-changed(root.field-player); } }
         if root.field-type == "svg": Text { x: 18px; y: 370px; width: 354px; text: I18n.translate("svg_source"); color: root.editor-soft; font-size: 10px; font-weight: 700; }
         if root.field-type == "svg": Rectangle { x: 18px; y: 390px; width: 354px; height: Math.max(100px, parent.height - 420px); border-radius: 8px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? #0d2117 : root.theme-accent.darker(86%);
             TextInput { x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px; text <=> root.field-svg-source; color: white; font-size: 11px; wrap: word-wrap; edited => { root.field-edited(8, self.text); } }
