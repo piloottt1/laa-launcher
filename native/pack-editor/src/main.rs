@@ -9,6 +9,8 @@ mod editor;
 mod i18n;
 #[path = "../../shared/logo.rs"]
 mod logo;
+#[path = "../../shared/media.rs"]
+mod media;
 #[path = "../../shared/template.rs"]
 mod template;
 #[path = "../../shared/theme.rs"]

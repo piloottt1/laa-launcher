@@ -71,6 +71,8 @@
   "cancel": "Cancel",
   "invalid_layer_fields": "Finish editing the layer fields before saving",
   "refresh_preview": "Refresh preview",
+  "preview_fit": "Fit",
+  "preview_fill": "Fill",
   "choose_asset": "Choose a file from assets/",
   "all_versions": "All versions",
   "kilobytes": "KB",

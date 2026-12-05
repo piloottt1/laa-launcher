@@ -129,6 +129,7 @@ export component EditorWindow inherits Window {
     in-out property <string> import-path: "";
     in-out property <bool> asset-picker-open: false;
     in-out property <bool> snap-to-grid: false;
+    in-out property <bool> preview-fill: false;
     callback select-layer(int);
     callback begin-transform(float, float);
     callback update-transform(float, float, bool);
@@ -189,8 +190,8 @@ export component EditorWindow inherits Window {
         WindowMoveArea { x: 0px; y: 0px; width: parent.width - 780px; height: parent.height;
             Text { x: 24px; y: 14px; width: parent.width - 36px; overflow: elide; text: "LAA Pack Editor  ·  " + root.project-name; color: white; font-family: "Unbounded"; font-size: 18px; }
         }
-        Text { x: parent.width - 750px; y: 6px; text: I18n.translate("accent"); color: root.editor-soft; font-size: 10px; }
-        Rectangle { x: parent.width - 750px; y: 23px; width: 104px; height: 28px; background: root.editor-default ? #102218 : root.theme-accent.darker(85%); border-radius: 5px;
+        Text { x: parent.width - 802px; y: 6px; text: I18n.translate("accent"); color: root.editor-soft; font-size: 10px; }
+        Rectangle { x: parent.width - 802px; y: 23px; width: 156px; height: 28px; background: root.editor-default ? #102218 : root.theme-accent.darker(85%); border-radius: 5px;
             TextInput { x: 8px; y: 4px; width: parent.width - 68px; height: 20px; text <=> root.accent-input; color: white; font-size: 11px; vertical-alignment: center; edited => { root.accent-edited(root.accent-input); } }
             Rectangle { x: parent.width - 56px; y: 5px; width: 18px; height: 18px; border-radius: 5px; border-width: 1px; border-color: white; background: root.preview-accent;
                 TouchArea { mouse-cursor: pointer; clicked => { root.open-color-picker(); } }
@@ -262,13 +263,14 @@ export component EditorWindow inherits Window {
     if root.editor-tab == 0: Rectangle { x: 254px; y: 126px; width: parent.width - 670px; height: parent.height - 140px; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? @linear-gradient(145deg, #113e25, #0c2b1b) : @linear-gradient(145deg, root.theme-accent.darker(74%), root.theme-accent.darker(85%));
         drop-shadow-offset-y: 14px; drop-shadow-blur: 32px; drop-shadow-color: #00000088;
         Text { x: 24px; y: 17px; text: I18n.translate("preview_heading"); color: root.editor-soft; font-size: 11px; font-weight: 800; }
+        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 285px; y: 10px; width: 120px; height: 30px; label: root.preview-fill ? I18n.translate("preview_fill") : I18n.translate("preview_fit"); clicked => { root.preview-fill = !root.preview-fill; } }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 155px; y: 10px; width: 130px; height: 30px; label: I18n.translate("refresh_preview"); clicked => { root.refresh-preview(); } }
         preview := Rectangle { x: 24px; y: 52px; width: parent.width - 48px; height: Math.min(parent.height - 112px, (parent.width - 48px) * 360 / 730); clip: true; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? @linear-gradient(140deg, #064b14, #008115) : @linear-gradient(140deg, root.theme-accent.darker(68%), root.theme-accent.darker(39%)); animate background { duration: 450ms; }
             for item[index] in root.layers: Rectangle {
                 x: parent.width * item.x; y: parent.height * item.y;
                 width: parent.width * item.w; height: parent.height * item.h;
                 background: transparent; opacity: item.opacity;
-                if item.kind == "svg" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: contain; }
+                if item.kind == "svg" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: root.preview-fill ? cover : contain; }
                 Rectangle { width: parent.width; height: parent.height; background: transparent; border-width: index == root.selected-layer ? 1px : 0px; border-color: root.editor-soft; }
                 if index == root.selected-layer: Rectangle {
                     x: parent.width - 7px; y: parent.height - 7px;

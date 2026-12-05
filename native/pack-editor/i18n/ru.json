@@ -71,6 +71,8 @@
   "cancel": "Отмена",
   "invalid_layer_fields": "Заверши редактирование полей слоя перед сохранением",
   "refresh_preview": "Обновить макет",
+  "preview_fit": "Вписать",
+  "preview_fill": "Заполнить",
   "choose_asset": "Выбери файл из assets/",
   "all_versions": "Все версии",
   "kilobytes": "КБ",
