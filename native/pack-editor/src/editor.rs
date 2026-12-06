@@ -46,10 +46,54 @@ fn import_media(source: &std::path::Path, project_root: &std::path::Path) -> Res
             }
         })
         .collect();
-    let name = format!("{}-{}.{}", stem, uuid::Uuid::new_v4(), ext);
+    let name = format!("{}-{}.mp4", stem, uuid::Uuid::new_v4());
     let final_path = media_dir.join(&name);
     let partial = media_dir.join(format!("{name}.part"));
-    let result = fs::copy(source, &partial).and_then(|_| fs::rename(&partial, &final_path));
+    let result = (|| -> Result<()> {
+        let mut command = std::process::Command::new(crate::media::ensure_ffmpeg()?);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let result = command
+            .args(["-nostdin", "-v", "error", "-y", "-i"])
+            .arg(source)
+            .args([
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-vf",
+                "scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                "-f",
+                "mp4",
+            ])
+            .arg(&partial)
+            .output()?;
+        if !result.status.success() {
+            bail!(
+                "Video conversion failed: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        fs::rename(&partial, &final_path)?;
+        Ok(())
+    })();
     if result.is_err() {
         let _ = fs::remove_file(&partial);
     }
@@ -2198,7 +2242,7 @@ mod tests {
         let asset = import_media(&source, temp.path())?;
         assert!(asset.ends_with(".mp4"));
         let media_path = temp.path().join("assets").join(asset);
-        assert_eq!(fs::read(&media_path)?, fs::read(&source)?);
+        assert_ne!(fs::read(&media_path)?, fs::read(&source)?);
         assert!(crate::media::valid_video(&media_path));
         assert_eq!(fs::read_dir(media_path.parent().unwrap())?.count(), 1);
         Ok(())

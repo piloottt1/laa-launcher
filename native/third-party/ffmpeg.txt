@@ -1,6 +1,6 @@
-LAA Launcher uses FFmpeg for video decoding. The FFmpeg executable is a separate
-program distributed under its own license. The Windows release currently uses
-the GPLv3 static build from https://www.gyan.dev/ffmpeg/builds/ . Source code,
+LAA Pack Editor uses FFmpeg to check and preview imported videos. The Windows
+launcher plays videos with Media Foundation and does not ship FFmpeg. The editor
+downloads the GPLv3 static build from https://www.gyan.dev/ffmpeg/builds/ . Source code,
 build information and FFmpeg licensing details are available at
 https://ffmpeg.org/download.html and https://ffmpeg.org/legal.html .
 The GPLv3 license text is included as LICENSE in the launcher archive.

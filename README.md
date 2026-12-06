@@ -38,7 +38,7 @@ cargo test --workspace --manifest-path native/Cargo.toml --locked
 cargo build --workspace --manifest-path native/Cargo.toml --locked
 ```
 
-Для портативного архива нужны [релизный PineconeMC нашего форка](https://github.com/piloottt1/laa-pinecone/actions/workflows/build.yml) в `vendor/pinecone` и FFmpeg для целевой системы. Проверь, что справка PineconeMC `--help` содержит `--laa-login`, `--profile-id` и `--quiet-launch`: обычный PineconeMC не поддерживает прямой вход Ely.by из LAA Launcher. Скрипт сборки берёт FFmpeg из `PATH` либо из аргумента `--ffmpeg` и кладёт его в `bin/ffmpeg`.
+Для портативного архива нужен [релизный PineconeMC нашего форка](https://github.com/piloottt1/laa-pinecone/actions/workflows/build.yml) в `vendor/pinecone`. Проверь, что справка PineconeMC `--help` содержит `--laa-login`, `--profile-id` и `--quiet-launch`: обычный PineconeMC не поддерживает прямой вход Ely.by из LAA Launcher. В Windows видео воспроизводится через Media Foundation. FFmpeg в архив не входит: редактор сборок скачивает его при первом запуске для импорта видео.
 
 ```sh
 python native/scripts/package.py --vendor-root vendor --output release

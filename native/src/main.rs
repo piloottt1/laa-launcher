@@ -11,7 +11,11 @@ mod game_process;
 mod java_runtime;
 #[path = "../shared/logo.rs"]
 mod logo;
+#[cfg(not(target_os = "windows"))]
 #[path = "../shared/media.rs"]
+mod media;
+#[cfg(target_os = "windows")]
+#[path = "../shared/media_windows.rs"]
 mod media;
 mod self_update;
 #[path = "../shared/template.rs"]
