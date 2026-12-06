@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "laa-launcher-native"
-version = "0.3.18"
+version = "0.3.19"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "laa-pack-editor"
-version = "0.3.18"
+version = "0.3.19"
 dependencies = [
  "anyhow",
  "arboard",

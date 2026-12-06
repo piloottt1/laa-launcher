@@ -8,7 +8,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -96,6 +96,11 @@ struct Project {
     en: Value,
     active_scene: usize,
     preview_seed: u64,
+    base_assets: HashSet<String>,
+    created_assets: HashSet<String>,
+    imported_assets: HashSet<String>,
+    deleted_assets: HashSet<String>,
+    selected_assets: HashSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +112,8 @@ struct Snapshot {
     accent: String,
     java: String,
     server: String,
+    imported_assets: HashSet<String>,
+    deleted_assets: HashSet<String>,
 }
 
 impl Snapshot {
@@ -119,6 +126,8 @@ impl Snapshot {
             accent: ui.get_accent_input().to_string(),
             java: ui.get_java_input().to_string(),
             server: ui.get_server_input().to_string(),
+            imported_assets: project.imported_assets.clone(),
+            deleted_assets: project.deleted_assets.clone(),
         }
     }
     fn dirty(&self, saved: &Self) -> bool {
@@ -128,6 +137,8 @@ impl Snapshot {
             || self.accent != saved.accent
             || self.java != saved.java
             || self.server != saved.server
+            || self.imported_assets != saved.imported_assets
+            || self.deleted_assets != saved.deleted_assets
     }
     fn restore(&self, project: &mut Project, ui: &EditorWindow, draft: &Rc<RefCell<Vec<String>>>) {
         project.profile = self.profile.clone();
@@ -136,6 +147,9 @@ impl Snapshot {
         project.active_scene = self
             .active_scene
             .min(project.scenes().len().saturating_sub(1));
+        project.imported_assets = self.imported_assets.clone();
+        project.deleted_assets = self.deleted_assets.clone();
+        project.selected_assets.clear();
         ui.set_accent_input(self.accent.clone().into());
         ui.set_preview_accent(parse_color(&self.accent));
         ui.set_java_input(self.java.clone().into());
@@ -237,6 +251,7 @@ impl Project {
         }
         let ru = serde_json::from_slice(&fs::read(root.join("lang/ru.json"))?)?;
         let en = serde_json::from_slice(&fs::read(root.join("lang/en.json"))?)?;
+        let base_assets = asset_names(&root.join("assets"));
         Ok(Self {
             root,
             profile,
@@ -244,6 +259,11 @@ impl Project {
             en,
             active_scene: 0,
             preview_seed: 1,
+            base_assets,
+            created_assets: HashSet::new(),
+            imported_assets: HashSet::new(),
+            deleted_assets: HashSet::new(),
+            selected_assets: HashSet::new(),
         })
     }
     fn scenes(&self) -> &Vec<Value> {
@@ -281,7 +301,14 @@ impl Project {
                 })
         })
     }
-    fn save(&self) -> Result<()> {
+    fn save(&mut self) -> Result<()> {
+        if self
+            .deleted_assets
+            .iter()
+            .any(|asset| self.uses_asset(asset))
+        {
+            bail!("Asset is still used by a layer or font");
+        }
         for scene in self.scenes() {
             for layer in scene["layers"].as_array().into_iter().flatten() {
                 if let (Some(asset), Some(source)) =
@@ -307,8 +334,94 @@ impl Project {
             fs::write(&temp, bytes)?;
             fs::rename(&temp, &path)?;
         }
+        for asset in &self.created_assets {
+            if !self.imported_assets.contains(asset) || self.deleted_assets.contains(asset) {
+                remove_asset(&self.root, asset)?;
+            }
+        }
+        for asset in &self.deleted_assets {
+            remove_asset(&self.root, asset)?;
+        }
+        self.base_assets = asset_names(&self.root.join("assets"));
+        self.created_assets.clear();
+        self.imported_assets.clear();
+        self.deleted_assets.clear();
+        self.selected_assets.clear();
         Ok(())
     }
+
+    fn discard_assets(&mut self) {
+        for asset in &self.created_assets {
+            let _ = remove_asset(&self.root, asset);
+        }
+        self.created_assets.clear();
+        self.imported_assets.clear();
+        self.deleted_assets.clear();
+    }
+
+    fn uses_asset(&self, asset: &str) -> bool {
+        self.scenes().iter().any(|scene| {
+            scene["layers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|layer| layer["asset"] == asset)
+        }) || self.profile["appearance"]["fonts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|font| font["asset"] == asset)
+    }
+}
+
+fn asset_names(root: &std::path::Path) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.is_file() {
+                    if let Ok(relative) = path.strip_prefix(root) {
+                        names.insert(relative.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+fn remove_asset(root: &std::path::Path, name: &str) -> Result<()> {
+    if name.is_empty()
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        || name.contains('\\')
+        || name.contains(':')
+    {
+        bail!("Invalid asset path");
+    }
+    let base = root.join("assets");
+    let path = base.join(name);
+    if path.is_file() {
+        fs::remove_file(&path)?;
+    }
+    let mut parent = path.parent();
+    while let Some(dir) = parent {
+        if dir == base {
+            break;
+        }
+        if fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none()) {
+            fs::remove_dir(dir)?;
+        } else {
+            break;
+        }
+        parent = dir.parent();
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_color(s: &str) -> slint::Color {
@@ -386,7 +499,7 @@ fn display_theme(ui: &EditorWindow, selected: &theme::Theme) {
     let color = if selected.ignore_pack_color {
         parse_color(&selected.accent_color)
     } else {
-        let pack_color = ui.get_preview_accent();
+        let pack_color = parse_color(&ui.get_accent_input());
         if pack_color == slint::Color::from_rgb_u8(0, 191, 19) {
             slint::Color::from_rgb_u8(11, 114, 41)
         } else {
@@ -428,19 +541,26 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                 ("javaPath", "C:/Java/bin/java.exe".to_owned()),
                 ("memoryGb", "6".to_owned()),
             ]);
-            let translations = project
-                .ru
-                .as_object()
-                .map(|object| {
-                    object
-                        .iter()
-                        .filter_map(|(key, value)| {
-                            value.as_str().map(|value| (key.clone(), value.to_owned()))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let translations = (if ui.get_preview_language() == "en" {
+                &project.en
+            } else {
+                &project.ru
+            })
+            .as_object()
+            .map(|object| {
+                object
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        value.as_str().map(|value| (key.clone(), value.to_owned()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
             let image_asset = layer["asset"].as_str();
+            let video_key = image_asset
+                .map(|p| format!("{}:{p}", project.root.display()))
+                .unwrap_or_default();
+            let player = kind == "video" && layer["player"].as_bool().unwrap_or(false);
             let image = if kind == "svg" {
                 let source = layer["source"].as_str().map(str::to_owned).or_else(|| {
                     image_asset
@@ -451,8 +571,8 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                     appearance::load_svg(
                         &source,
                         &project.root.join("assets"),
-                        ui.get_theme_accent(),
-                        appearance::soft_color(ui.get_theme_accent()),
+                        ui.get_preview_accent(),
+                        appearance::soft_color(ui.get_preview_accent()),
                         &translations,
                         &values,
                         project.preview_seed,
@@ -468,14 +588,14 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                     })
                     .and_then(|p| {
                         crate::media::frame(
-                            &format!("{}:{p}", project.root.display()),
+                            &video_key,
                             || {
                                 Some(crate::media::MediaSource::File(
                                     project.root.join("assets").join(p),
                                 ))
                             },
-                            true,
-                            false,
+                            !player,
+                            player,
                         )
                     })
             } else {
@@ -495,10 +615,51 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                 w: num(2),
                 h: num(3),
                 opacity: layer["opacity"].as_f64().unwrap_or(1.0) as f32,
+                video_key: video_key.clone().into(),
+                player,
+                paused: crate::media::state(&video_key).0,
+                muted: crate::media::state(&video_key).1,
             }
         })
         .collect::<Vec<_>>();
     ui.set_layers(ModelRc::new(VecModel::from(views)));
+}
+
+fn refresh_video_frames(ui: &EditorWindow, project: &Project) {
+    let model = ui.get_layers();
+    for (index, layer) in project.layers().iter().enumerate() {
+        if !matches!(layer["type"].as_str(), Some("video" | "gif")) {
+            continue;
+        }
+        let Some(asset) = layer["asset"]
+            .as_str()
+            .filter(|p| crate::media::supported(p))
+        else {
+            continue;
+        };
+        let key = format!("{}:{asset}", project.root.display());
+        let player = layer["type"] == "video" && layer["player"].as_bool().unwrap_or(false);
+        let Some(image) = crate::media::frame(
+            &key,
+            || {
+                Some(crate::media::MediaSource::File(
+                    project.root.join("assets").join(asset),
+                ))
+            },
+            !player,
+            player,
+        ) else {
+            continue;
+        };
+        let Some(mut view) = model.row_data(index) else {
+            continue;
+        };
+        view.picture = image;
+        view.player = player;
+        view.video_key = key.clone().into();
+        (view.paused, view.muted) = crate::media::state(&key);
+        model.set_row_data(index, view);
+    }
 }
 
 fn refresh_layer_fields(
@@ -647,8 +808,15 @@ fn refresh_assets(ui: &EditorWindow, project: &Project) {
                         .unwrap_or(&path)
                         .to_string_lossy()
                         .replace('\\', "/");
+                    if project.deleted_assets.contains(&label)
+                        || (!project.base_assets.contains(&label)
+                            && !project.imported_assets.contains(&label)
+                            && !project.uses_asset(&label))
+                    {
+                        continue;
+                    }
                     views.push(EditorAssetView {
-                        path: label.into(),
+                        path: label.clone().into(),
                         size: format!(
                             "{} {}",
                             (meta.len() + 1023) / 1024,
@@ -656,6 +824,7 @@ fn refresh_assets(ui: &EditorWindow, project: &Project) {
                         )
                         .into(),
                         subtitle: "".into(),
+                        selected: project.selected_assets.contains(&label),
                     });
                 }
             }
@@ -669,10 +838,12 @@ fn refresh_assets(ui: &EditorWindow, project: &Project) {
                 path: name.into(),
                 size: "".into(),
                 subtitle: crate::i18n::message("built_in").into(),
+                selected: false,
             },
         );
     }
     ui.set_assets(ModelRc::new(VecModel::from(views)));
+    ui.set_selected_assets_count(project.selected_assets.len() as i32);
 }
 
 fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()> {
@@ -855,6 +1026,13 @@ pub fn run(root: PathBuf) -> Result<()> {
             .as_str()
             .unwrap_or("#00bf13"),
     ));
+    ui.set_preview_language(
+        if theme::data_dir().is_some_and(|data| crate::i18n::language(&data) == "en") {
+            "en".into()
+        } else {
+            "ru".into()
+        },
+    );
     let launcher_theme = theme::data_dir()
         .map(|data| theme::load(&data))
         .unwrap_or_default();
@@ -867,6 +1045,31 @@ pub fn run(root: PathBuf) -> Result<()> {
             .into(),
     );
     refresh(&ui, &project.borrow(), 0, &draft);
+    {
+        let project = project.clone();
+        let weak = ui.as_weak();
+        ui.on_preview_changed(move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh_preview(&ui, &project.borrow());
+            }
+        });
+    }
+    {
+        let project = project.clone();
+        let weak = ui.as_weak();
+        ui.on_preview_video_control(move |key, action| {
+            let key = key.as_str();
+            match action {
+                0 => crate::media::pause(key, !crate::media::state(key).0),
+                1 => crate::media::muted(key, !crate::media::state(key).1),
+                2 => crate::media::restart(key),
+                _ => return,
+            }
+            if let Some(ui) = weak.upgrade() {
+                refresh_video_frames(&ui, &project.borrow());
+            }
+        });
+    }
     {
         let project = project.clone();
         let weak = ui.as_weak();
@@ -927,6 +1130,74 @@ pub fn run(root: PathBuf) -> Result<()> {
             {
                 refresh_preview(&ui, &project.borrow());
             }
+        });
+    }
+    {
+        let project = project.clone();
+        let weak = ui.as_weak();
+        ui.on_toggle_asset_selection(move |index| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(asset) = ui.get_assets().row_data(index as usize) else {
+                return;
+            };
+            if !asset.subtitle.is_empty() {
+                return;
+            }
+            let name = asset.path.to_string();
+            let mut project = project.borrow_mut();
+            if !project.selected_assets.insert(name.clone()) {
+                project.selected_assets.remove(&name);
+            }
+            refresh_assets(&ui, &project);
+        });
+    }
+    {
+        let project = project.clone();
+        let weak = ui.as_weak();
+        ui.on_select_asset_folder(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut project = project.borrow_mut();
+            if project.selected_assets.len() != 1 {
+                ui.set_status(crate::i18n::message("select_one_asset").into());
+                return;
+            }
+            let selected = project.selected_assets.iter().next().cloned().unwrap();
+            let Some((folder, _)) = selected.rsplit_once('/') else {
+                ui.set_status(crate::i18n::message("asset_no_folder").into());
+                return;
+            };
+            let prefix = format!("{folder}/");
+            let names: Vec<_> = ui
+                .get_assets()
+                .iter()
+                .filter(|asset| asset.subtitle.is_empty() && asset.path.starts_with(&prefix))
+                .map(|asset| asset.path.to_string())
+                .collect();
+            project.selected_assets.extend(names);
+            refresh_assets(&ui, &project);
+        });
+    }
+    {
+        let project = project.clone();
+        let weak = ui.as_weak();
+        ui.on_confirm_delete_asset(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut project = project.borrow_mut();
+            if project
+                .selected_assets
+                .iter()
+                .any(|name| project.uses_asset(name))
+            {
+                ui.set_status(crate::i18n::message("asset_in_use").into());
+                return;
+            }
+            for name in std::mem::take(&mut project.selected_assets) {
+                if project.base_assets.contains(&name) || project.imported_assets.contains(&name) {
+                    project.deleted_assets.insert(name);
+                }
+            }
+            refresh_assets(&ui, &project);
+            ui.set_status(crate::i18n::message("asset_delete_pending").into());
         });
     }
     let history = Rc::new(RefCell::new(History::new(Snapshot::capture(
@@ -1135,7 +1406,18 @@ pub fn run(root: PathBuf) -> Result<()> {
         let weak = ui.as_weak();
         ui.on_open_color_picker(move || {
             if let Some(ui) = weak.upgrade() {
+                ui.set_picker_target_preview(false);
                 set_picker(&ui, parse_color(&ui.get_accent_input()));
+                ui.set_color_picker_open(true);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_open_preview_color_picker(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_picker_target_preview(true);
+                set_picker(&ui, ui.get_preview_accent());
                 ui.set_color_picker_open(true);
             }
         });
@@ -1234,8 +1516,12 @@ pub fn run(root: PathBuf) -> Result<()> {
                 return;
             }
             let mut project = project.borrow_mut();
+            let root = project.root.clone();
             if let Some(layer) = project.layers_mut().get_mut(selected as usize) {
                 if layer["type"] == "video" {
+                    if let Some(asset) = layer["asset"].as_str() {
+                        crate::media::restart(&format!("{}:{asset}", root.display()));
+                    }
                     layer["player"] = json!(enabled);
                 }
             }
@@ -1454,8 +1740,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                     Ok(()) => {
                         let snapshot = Snapshot::capture(&project.borrow(), &ui);
                         let mut history = history.borrow_mut();
-                        history.record(snapshot.clone());
-                        history.saved = snapshot;
+                        *history = History::new(snapshot);
                         crate::i18n::message("saved_project")
                             .replace("{path}", &project.borrow().root.display().to_string())
                     }
@@ -1537,6 +1822,9 @@ pub fn run(root: PathBuf) -> Result<()> {
                     fs::create_dir_all(destination.parent().unwrap())?;
                     fs::copy(&source, &destination)?;
                     let mut project = project.borrow_mut();
+                    let asset = name.to_string_lossy().to_string();
+                    project.created_assets.insert(asset.clone());
+                    project.imported_assets.insert(asset);
                     if matches!(ext.as_str(), "ttf" | "otf") {
                         let family = source
                             .file_stem()
@@ -1587,6 +1875,11 @@ pub fn run(root: PathBuf) -> Result<()> {
                 if let Some(ui) = weak.upgrade() {
                     match result {
                         Ok(asset) => {
+                            {
+                                let mut current = project.borrow_mut();
+                                current.created_assets.insert(asset.clone());
+                                current.imported_assets.insert(asset.clone());
+                            }
                             refresh_assets(&ui, &project.borrow());
                             ui.set_status(
                                 format!("{}: {asset}", crate::i18n::message("file_imported"))
@@ -1617,7 +1910,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                     .iter()
                     .any(|layer| matches!(layer["type"].as_str(), Some("video" | "gif")))
                 {
-                    refresh_preview(&ui, &project);
+                    refresh_video_frames(&ui, &project);
                 }
             },
         );
@@ -1713,8 +2006,13 @@ pub fn run(root: PathBuf) -> Result<()> {
         let project = project.clone();
         let history = history.clone();
         let invalid_draft = invalid_draft.clone();
+        let media_rx = media_rx.clone();
         ui.on_request_close(move || {
             if let Some(ui) = weak.upgrade() {
+                if media_rx.borrow().is_some() {
+                    ui.set_status(crate::i18n::message("import_running").into());
+                    return;
+                }
                 let snapshot = Snapshot::capture(&project.borrow(), &ui);
                 if invalid_draft.get() || snapshot.dirty(&history.borrow().saved) {
                     ui.set_close_prompt(true);
@@ -1729,8 +2027,13 @@ pub fn run(root: PathBuf) -> Result<()> {
         let project = project.clone();
         let history = history.clone();
         let invalid_draft = invalid_draft.clone();
+        let media_rx = media_rx.clone();
         ui.on_close_choice(move |choice| {
             if let Some(ui) = weak.upgrade() {
+                if media_rx.borrow().is_some() {
+                    ui.set_status(crate::i18n::message("import_running").into());
+                    return;
+                }
                 match choice {
                     0 => ui.set_close_prompt(false),
                     1 => {
@@ -1741,6 +2044,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                         }
                     }
                     2 => {
+                        project.borrow_mut().discard_assets();
                         let _ = ui.window().hide();
                     }
                     _ => {}
@@ -1753,8 +2057,13 @@ pub fn run(root: PathBuf) -> Result<()> {
         let project = project.clone();
         let history = history.clone();
         let invalid_draft = invalid_draft.clone();
+        let media_rx = media_rx.clone();
         ui.window().on_close_requested(move || {
             if let Some(ui) = weak.upgrade() {
+                if media_rx.borrow().is_some() {
+                    ui.set_status(crate::i18n::message("import_running").into());
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
                 let snapshot = Snapshot::capture(&project.borrow(), &ui);
                 if invalid_draft.get() || snapshot.dirty(&history.borrow().saved) {
                     ui.set_close_prompt(true);
@@ -1775,12 +2084,62 @@ pub fn run(root: PathBuf) -> Result<()> {
         });
     }
     ui.run()?;
+    project.borrow_mut().discard_assets();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn empty_project(root: &std::path::Path) -> Result<Project> {
+        fs::create_dir_all(root.join("assets"))?;
+        fs::create_dir_all(root.join("lang"))?;
+        fs::write(
+            root.join("profile.json"),
+            r#"{"schema":1,"appearance":{"scenes":[{"layers":[]}]}}"#,
+        )?;
+        fs::write(root.join("lang/ru.json"), "{}")?;
+        fs::write(root.join("lang/en.json"), "{}")?;
+        Project::open(root.to_path_buf())
+    }
+
+    #[test]
+    fn discarding_import_removes_only_new_assets() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut project = empty_project(temp.path())?;
+        fs::write(temp.path().join("assets/old.svg"), "old")?;
+        fs::create_dir_all(temp.path().join("assets/media"))?;
+        fs::write(temp.path().join("assets/media/new.mp4"), "new")?;
+        project.created_assets.insert("media/new.mp4".into());
+        project.imported_assets.insert("media/new.mp4".into());
+        project.discard_assets();
+        assert!(!temp.path().join("assets/media/new.mp4").exists());
+        assert_eq!(
+            fs::read_to_string(temp.path().join("assets/old.svg"))?,
+            "old"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_asset_waits_for_save_and_rejects_references() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::create_dir_all(temp.path().join("assets"))?;
+        fs::write(temp.path().join("assets/old.svg"), "old")?;
+        let mut project = empty_project(temp.path())?;
+        project.deleted_assets.insert("old.svg".into());
+        assert!(temp.path().join("assets/old.svg").exists());
+        project
+            .layers_mut()
+            .push(json!({"type":"svg","asset":"old.svg"}));
+        assert!(project.save().is_err());
+        assert!(temp.path().join("assets/old.svg").exists());
+        project.layers_mut().clear();
+        project.save()?;
+        assert!(!temp.path().join("assets/old.svg").exists());
+        Ok(())
+    }
 
     #[test]
     fn repairs_svg_layers_mislabelled_by_old_video_import() -> Result<()> {
@@ -1924,6 +2283,8 @@ mod tests {
             accent: "#0b7229".into(),
             java: "25".into(),
             server: String::new(),
+            imported_assets: HashSet::new(),
+            deleted_assets: HashSet::new(),
         };
         let mut history = History::new(initial.clone());
         let mut edited = initial.clone();
