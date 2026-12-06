@@ -19,14 +19,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--vendor-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--ffmpeg", type=Path, help="static FFmpeg executable to bundle for video playback")
     args = parser.parse_args()
     vendor = args.vendor_root.resolve(strict=True)
     if not (vendor / "pinecone").is_dir():
         parser.error("vendor-root must contain a pinecone directory")
-    ffmpeg = args.ffmpeg or (Path(shutil.which("ffmpeg") or "") if shutil.which("ffmpeg") else None)
-    if ffmpeg is None or not ffmpeg.is_file():
-        parser.error("FFmpeg is required for portable video playback; pass --ffmpeg")
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / ("cargo.exe" if PLATFORM == "windows" else "cargo"))
     subprocess.run([cargo, "build", "--release", "--locked", "--workspace", "--manifest-path", str(NATIVE / "Cargo.toml")], check=True)
     target = Path(os.environ.get("CARGO_TARGET_DIR", NATIVE / "target")).resolve()
@@ -40,7 +36,6 @@ def main():
         if not binary.is_file():
             parser.error(f"missing built binary: {binary}")
         files.append((binary, binary.name if name == "laa-launcher" else f"bin/{binary.name}"))
-    files.append((ffmpeg.resolve(), f"bin/ffmpeg/ffmpeg{SUFFIX}"))
     sources = [
         (NATIVE / "config", "config"),
         (NATIVE / "LICENSE", ""),

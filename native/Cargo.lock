@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "laa-launcher-native"
-version = "0.3.19"
+version = "0.3.20"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2393,13 +2393,14 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "windows 0.62.2",
  "winresource",
  "zip",
 ]
 
 [[package]]
 name = "laa-pack-editor"
-version = "0.3.19"
+version = "0.3.20"
 dependencies = [
  "anyhow",
  "arboard",

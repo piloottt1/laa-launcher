@@ -1,9 +1,13 @@
+#[cfg(windows)]
+use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
+use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 
 pub const MAX_MEDIA_BYTES: u64 = 1024 * 1024 * 1024;
@@ -86,6 +90,121 @@ pub fn ffmpeg() -> PathBuf {
 }
 
 #[cfg(windows)]
+pub fn ensure_ffmpeg() -> anyhow::Result<PathBuf> {
+    use anyhow::{bail, Context};
+    let found = ffmpeg();
+    if Command::new(&found)
+        .arg("-version")
+        .output()
+        .is_ok_and(|value| value.status.success())
+    {
+        return Ok(found);
+    }
+    static DOWNLOAD: OnceLock<Mutex<()>> = OnceLock::new();
+    let _guard = DOWNLOAD.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let found = ffmpeg();
+    if found.is_file() {
+        return Ok(found);
+    }
+    let current = std::env::current_exe()?;
+    let config = current
+        .ancestors()
+        .take(4)
+        .map(|parent| parent.join("config/editor-media.json"))
+        .find(|file| file.is_file())
+        .context("editor-media.json missing")?;
+    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&config)?)?;
+    let release_api = settings["ffmpegWindowsReleaseApi"]
+        .as_str()
+        .context("FFmpeg release API missing")?;
+    if !release_api.starts_with("https://api.github.com/") {
+        bail!("FFmpeg download requires HTTPS");
+    }
+    let release: serde_json::Value = ureq::get(release_api)
+        .timeout(std::time::Duration::from_secs(30))
+        .call()?
+        .into_reader()
+        .take(1_000_000)
+        .bytes()
+        .collect::<std::io::Result<Vec<_>>>()
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))?;
+    let asset = release["assets"]
+        .as_array()
+        .and_then(|assets| {
+            assets.iter().find(|asset| {
+                asset["name"]
+                    .as_str()
+                    .is_some_and(|name| name.ends_with("-essentials_build.zip"))
+            })
+        })
+        .context("FFmpeg release ZIP missing")?;
+    let url = asset["browser_download_url"]
+        .as_str()
+        .context("FFmpeg asset URL missing")?;
+    let expected = asset["digest"]
+        .as_str()
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .context("FFmpeg SHA-256 missing")?
+        .to_ascii_lowercase();
+    if !url.starts_with("https://github.com/GyanD/codexffmpeg/releases/download/") {
+        bail!("Invalid FFmpeg asset URL");
+    }
+    if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        bail!("Invalid FFmpeg checksum");
+    }
+    let root = config
+        .parent()
+        .and_then(Path::parent)
+        .context("Invalid editor config")?;
+    let destination = root.join("bin/ffmpeg/ffmpeg.exe");
+    std::fs::create_dir_all(destination.parent().unwrap())?;
+    let mut archive_file = tempfile::NamedTempFile::new_in(destination.parent().unwrap())?;
+    let response = ureq::get(url)
+        .timeout(std::time::Duration::from_secs(300))
+        .call()?;
+    let mut input = response.into_reader().take(200_000_001);
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        if total > 200_000_000 {
+            bail!("FFmpeg archive too large");
+        }
+        archive_file.write_all(&buffer[..count])?;
+        digest.update(&buffer[..count]);
+    }
+    if format!("{:x}", digest.finalize()) != expected {
+        bail!("FFmpeg checksum mismatch");
+    }
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(archive_file.path())?)?;
+    let index = (0..archive.len())
+        .find(|&index| {
+            archive
+                .by_index(index)
+                .is_ok_and(|entry| entry.name().replace('\\', "/").ends_with("/bin/ffmpeg.exe"))
+        })
+        .context("FFmpeg executable missing")?;
+    let mut entry = archive.by_index(index)?;
+    if entry.size() > 300_000_000 {
+        bail!("FFmpeg executable too large");
+    }
+    let mut staged = tempfile::NamedTempFile::new_in(destination.parent().unwrap())?;
+    std::io::copy(&mut entry, &mut staged)?;
+    staged.persist(&destination)?;
+    Ok(destination)
+}
+
+#[cfg(not(windows))]
+pub fn ensure_ffmpeg() -> anyhow::Result<PathBuf> {
+    Ok(ffmpeg())
+}
+
+#[cfg(windows)]
 fn hidden(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     command.creation_flags(0x0800_0000);
@@ -95,7 +214,10 @@ fn hidden(command: &mut Command) {
 fn hidden(_command: &mut Command) {}
 
 pub fn valid_video(path: &Path) -> bool {
-    let mut command = Command::new(ffmpeg());
+    let Ok(executable) = ensure_ffmpeg() else {
+        return false;
+    };
+    let mut command = Command::new(executable);
     hidden(&mut command);
     let output = command
         .args(["-nostdin", "-v", "error", "-i"])
@@ -197,13 +319,16 @@ impl VideoPlayback {
             );
             let children = children.clone();
             std::thread::spawn(move || {
+                let Ok(executable) = ensure_ffmpeg() else {
+                    return;
+                };
                 let Ok(mut device) = rodio::OutputStreamBuilder::open_default_stream() else {
                     return;
                 };
                 device.log_on_drop(false);
                 let sink = rodio::Sink::connect_new(device.mixer());
                 while !stop.load(Ordering::Relaxed) {
-                    let mut process = Command::new(ffmpeg());
+                    let mut process = Command::new(&executable);
                     hidden(&mut process);
                     process.args(["-nostdin", "-v", "error", "-re", "-i"]);
                     source.attach(&mut process);
@@ -261,8 +386,11 @@ impl VideoPlayback {
         }
         let video_children = children.clone();
         std::thread::spawn(move || {
+            let Ok(executable) = ensure_ffmpeg() else {
+                return;
+            };
             while !stop.load(Ordering::Relaxed) {
-                let mut process = Command::new(ffmpeg());
+                let mut process = Command::new(&executable);
                 hidden(&mut process);
                 process.args(["-nostdin", "-v", "error", "-re", "-i"]);
                 source.attach(&mut process);
