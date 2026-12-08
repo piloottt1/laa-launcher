@@ -587,6 +587,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::set_var("SLINT_BACKEND", "winit");
     }
     let paths = Paths::discover()?;
+    core::migrate_pinecone_data(&paths)?;
     let config = AppConfig::load(&paths)?;
     if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
         if let Some(scale) = config.ui_scale {
@@ -699,7 +700,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             loop {
-                let pids = game_process::running(&mut system, &paths.data);
+                let pids = game_process::running(&mut system, &paths.mc());
                 let mut launch_timed_out = false;
                 if !pids.is_empty() {
                     seen_game.store(true, Ordering::SeqCst);
@@ -963,6 +964,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     if let Some(c) = catalog_ref.lock().unwrap().as_ref() {
+                        for pack in &c.packs {
+                            if core::installed_version(&paths, pack).as_deref()
+                                == Some(pack.version.as_str())
+                            {
+                                if let Err(error) =
+                                    update::cleanup_installed_downloads(&paths, pack, None)
+                                {
+                                    eprintln!("LAA pack download cleanup: {error:#}");
+                                }
+                            }
+                        }
                         present_catalog(&weak, &paths, c);
                     }
                     if let Some(detail) = update_error {
@@ -1128,11 +1140,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &english,
                     core::error_message(&paths, language(&english), &error),
                 );
-            } else if has_account {
-                let paths = paths.clone();
-                thread::spawn(move || {
-                    let _ = core::sync_pinecone_accounts(&paths);
-                });
             }
         });
     }
@@ -1156,11 +1163,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     auth_mode: "offline".into(),
                     language: if is_english { "en" } else { "ru" }.into(),
                 };
-                if core::save_settings(&paths, &value).is_ok()
-                    && core::select_account(&paths, &value, &config).is_ok()
-                {
-                    let _ = core::sync_pinecone_accounts(&paths);
-                }
+                let _ = core::save_settings(&paths, &value)
+                    .and_then(|_| core::select_account(&paths, &value, &config).map(|_| ()));
             });
         });
     }
@@ -1211,7 +1215,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             if let Ok(mut system) = System::new() {
-                if !game_process::running(&mut system, &paths.data).is_empty() {
+                if !game_process::running(&mut system, &paths.mc()).is_empty() {
                     ui.set_game_running(true);
                     return;
                 }
@@ -1457,7 +1461,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let mut selected = core::settings(&paths);
                     selected.auth_mode = "ely".into();
                     core::select_account(&paths, &selected, &config)?;
-                    core::sync_pinecone_accounts(&paths)?;
                     Ok(name)
                 })();
                 // An error path may exit before waiting above; reap the process here.

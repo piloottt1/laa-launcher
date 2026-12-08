@@ -68,6 +68,32 @@ fn download(pack: &Pack, path: &Path, status: &impl Fn(UpdateEvent)) -> Result<(
         },
     )
 }
+
+pub fn cleanup_installed_downloads(
+    paths: &Paths,
+    pack: &Pack,
+    previous: Option<&str>,
+) -> Result<()> {
+    let safe = |value: &str| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    };
+    if !safe(&pack.id) || !safe(&pack.version) || previous.is_some_and(|v| !safe(v)) {
+        bail!("invalidPackRecord");
+    }
+    let downloads = paths.data.join("downloads");
+    for version in std::iter::once(pack.version.as_str()).chain(previous) {
+        for suffix in ["zip", "laahash", "part"] {
+            let file = downloads.join(format!("{}-{version}.{suffix}", pack.id));
+            if fs::symlink_metadata(&file).is_ok_and(|meta| meta.file_type().is_file()) {
+                fs::remove_file(file)?;
+            }
+        }
+    }
+    Ok(())
+}
 pub(crate) fn extract(archive: &Path, dest: &Path, status: &impl Fn(UpdateEvent)) -> Result<()> {
     let mut zip = ZipArchive::new(File::open(archive)?)?;
     if zip.len() > 60_000 {
@@ -283,6 +309,7 @@ pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Resu
     let downloads = paths.data.join("downloads");
     let archive = downloads.join(format!("{}-{}.zip", pack.id, pack.version));
     let current_state = core::pack_state(paths);
+    let previous_version = current_state[&pack.id]["version"].as_str();
     let old_archive = current_state[&pack.id]["version"]
         .as_str()
         .map(|v| downloads.join(format!("{}-{v}.zip", pack.id)));
@@ -352,6 +379,9 @@ pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Resu
             let _ = fs::remove_dir_all(&target);
         }
         result?;
+        if let Err(error) = cleanup_installed_downloads(paths, pack, previous_version) {
+            eprintln!("LAA pack download cleanup: {error:#}");
+        }
         status(UpdateEvent::new(
             "packReady",
             &[("pack", pack.name.clone())],
@@ -398,6 +428,9 @@ pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Resu
             let _ = fs::rename(backup, target);
         }
         return Err(error);
+    }
+    if let Err(error) = cleanup_installed_downloads(paths, pack, previous_version) {
+        eprintln!("LAA pack download cleanup: {error:#}");
     }
     status(UpdateEvent::new(
         "packReady",
@@ -626,6 +659,9 @@ fn install_v3(
         let _ = fs::remove_dir_all(&stage);
     }
     result?;
+    if let Err(error) = cleanup_installed_downloads(paths, pack, old_version) {
+        eprintln!("LAA pack download cleanup: {error:#}");
+    }
     status(UpdateEvent::new(
         "packReady",
         &[("pack", pack.name.clone())],
@@ -637,6 +673,39 @@ fn install_v3(
 mod tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn successful_install_cleans_only_its_downloads() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = Paths {
+            root: dir.path().to_path_buf(),
+            data: dir.path().join("data"),
+        };
+        let downloads = paths.data.join("downloads");
+        fs::create_dir_all(&downloads)?;
+        for name in [
+            "gtnh-2.9.1.zip",
+            "gtnh-2.9.1.laahash",
+            "gtnh-2.9.0.zip",
+            "gtnh-2.9.0.part",
+            "another-2.9.1.zip",
+            "notes.txt",
+        ] {
+            fs::write(downloads.join(name), name)?;
+        }
+        let pack: Pack = serde_json::from_value(json!({
+            "id":"gtnh", "instanceId":"GTNH", "name":"GTNH", "version":"2.9.1",
+            "server":"", "url":"https://example.com/gtnh.zip", "sha256":"0".repeat(64)
+        }))?;
+        cleanup_installed_downloads(&paths, &pack, Some("2.9.0"))?;
+        assert!(downloads.is_dir());
+        assert!(downloads.join("another-2.9.1.zip").is_file());
+        assert!(downloads.join("notes.txt").is_file());
+        assert!(!downloads.join("gtnh-2.9.1.zip").exists());
+        assert!(!downloads.join("gtnh-2.9.1.laahash").exists());
+        assert!(!downloads.join("gtnh-2.9.0.zip").exists());
+        assert!(!downloads.join("gtnh-2.9.0.part").exists());
+        Ok(())
+    }
     #[test]
     fn v3_reconcile_keeps_player_changes_and_removes_deleted_files() -> Result<()> {
         let temp = tempfile::tempdir()?;

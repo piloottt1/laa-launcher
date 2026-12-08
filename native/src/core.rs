@@ -227,6 +227,9 @@ pub struct Paths {
     pub data: PathBuf,
 }
 impl Paths {
+    pub fn mc(&self) -> PathBuf {
+        self.data.join("mc")
+    }
     pub fn config_dir(&self) -> PathBuf {
         let bundled = self.root.join("config");
         if bundled.is_dir() {
@@ -256,8 +259,43 @@ impl Paths {
         })
     }
     pub fn instance(&self, pack: &Pack) -> PathBuf {
-        self.data.join("instances").join(&pack.instance_id)
+        self.mc().join("instances").join(&pack.instance_id)
     }
+}
+
+pub fn migrate_pinecone_data(paths: &Paths) -> Result<()> {
+    let mc = paths.mc();
+    fs::create_dir_all(&mc)?;
+    for name in [
+        "accounts.json",
+        "elyprismlauncher.cfg",
+        "prismlauncher_update.cfg",
+        "MultiMC_nomigrate.txt",
+        "PolyMC_nomigrate.txt",
+        "Prism Launcher_nomigrate.txt",
+        "assets",
+        "cache",
+        "catpacks",
+        "icons",
+        "iconthemes",
+        "instances",
+        "libraries",
+        "logs",
+        "meta",
+        "patches",
+        "themes",
+        "translations",
+    ] {
+        let source = paths.data.join(name);
+        let Ok(metadata) = fs::symlink_metadata(&source) else {
+            continue;
+        };
+        if metadata.file_type().is_symlink() || mc.join(name).exists() {
+            bail!("pineconeDataConflict|path={name}");
+        }
+        fs::rename(source, mc.join(name))?;
+    }
+    Ok(())
 }
 
 pub fn settings(paths: &Paths) -> Settings {
@@ -533,19 +571,19 @@ fn write_config(path: &Path, values: &[(&str, String)]) -> Result<()> {
 pub fn prepare_pinecone(paths: &Paths, java: &Path, config: &AppConfig) -> Result<()> {
     prepare_auth(paths, config)?;
     write_config(
-        &paths.data.join("elyprismlauncher.cfg"),
+        &paths.mc().join("elyprismlauncher.cfg"),
         &[("JavaPath", java.to_string_lossy().replace('\\', "/"))],
     )
 }
 pub fn prepare_auth(paths: &Paths, config: &AppConfig) -> Result<()> {
-    fs::create_dir_all(&paths.data)?;
+    fs::create_dir_all(paths.mc())?;
     for name in ["PolyMC", "MultiMC", "Prism Launcher"] {
-        let marker = paths.data.join(format!("{name}_nomigrate.txt"));
+        let marker = paths.mc().join(format!("{name}_nomigrate.txt"));
         if !marker.exists() {
             File::create(marker)?;
         }
     }
-    let cfg = paths.data.join("elyprismlauncher.cfg");
+    let cfg = paths.mc().join("elyprismlauncher.cfg");
     if !cfg.exists() {
         fs::write(&cfg, "Language=ru\nIgnoreJavaWizard=true\nUserAskedAboutAutomaticJavaDownload=true\nIconTheme=pe_colored\nApplicationTheme=dark\n")?;
     }
@@ -555,7 +593,7 @@ pub fn prepare_auth(paths: &Paths, config: &AppConfig) -> Result<()> {
     )?;
     // PineconeMC is only a backend here; LAA checks its own updates.
     fs::write(
-        paths.data.join("prismlauncher_update.cfg"),
+        paths.mc().join("prismlauncher_update.cfg"),
         "auto_check=false\nupdate_interval=86400\n",
     )?;
     Ok(())
@@ -584,7 +622,7 @@ pub fn ensure_offline_account(paths: &Paths, nick: &str) -> Result<String> {
     if !valid_nick(nick) {
         bail!("nicknameError");
     }
-    let file = paths.data.join("accounts.json");
+    let file = paths.mc().join("accounts.json");
     let mut list: Value = if file.exists() {
         serde_json::from_slice(&fs::read(&file)?)?
     } else {
@@ -630,7 +668,7 @@ pub fn ensure_offline_account(paths: &Paths, nick: &str) -> Result<String> {
 }
 fn ely_account_profile(paths: &Paths, config: &AppConfig) -> Result<(String, String)> {
     let list: Value = serde_json::from_slice(
-        &fs::read(paths.data.join("accounts.json")).context("elyLoginRequired")?,
+        &fs::read(paths.mc().join("accounts.json")).context("elyLoginRequired")?,
     )?;
     list["accounts"]
         .as_array()
@@ -649,7 +687,7 @@ fn ely_account_profile(paths: &Paths, config: &AppConfig) -> Result<(String, Str
 }
 fn activate_ely_account(paths: &Paths, config: &AppConfig) -> Result<String> {
     let id = ely_account_profile(paths, config)?.1;
-    let file = paths.data.join("accounts.json");
+    let file = paths.mc().join("accounts.json");
     let mut list: Value = serde_json::from_slice(&fs::read(&file)?)?;
     let accounts = list["accounts"].as_array_mut().context("invalidAccounts")?;
     let mut changed = false;
@@ -672,24 +710,6 @@ pub fn select_account(paths: &Paths, settings: &Settings, config: &AppConfig) ->
         ensure_offline_account(paths, &settings.nick)
     }
 }
-pub fn sync_pinecone_accounts(paths: &Paths) -> Result<()> {
-    let binary = pinecone(paths)?;
-    let status = Command::new(&binary)
-        .args([
-            "--dir",
-            paths.data.to_str().context("invalidPath")?,
-            "--laa-sync-accounts",
-        ])
-        .current_dir(binary.parent().unwrap())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if !status.success() {
-        bail!("accountSyncFailed");
-    }
-    Ok(())
-}
 pub fn ely_account(paths: &Paths, config: &AppConfig) -> Result<String> {
     Ok(ely_account_profile(paths, config)?.0)
 }
@@ -699,7 +719,7 @@ pub fn start_ely_login(paths: &Paths, config: &AppConfig) -> Result<Child> {
     Command::new(&binary)
         .args([
             "--dir",
-            paths.data.to_str().context("invalidPath")?,
+            paths.mc().to_str().context("invalidPath")?,
             "--laa-login",
             "ely",
         ])
@@ -732,12 +752,11 @@ pub fn launch(
     let profile_id = select_account(paths, settings, config)?;
     prepare_instance(paths, pack, &java, settings.memory_mb)?;
     prepare_pinecone(paths, &java, config)?;
-    sync_pinecone_accounts(paths)?;
     // Profile names can coincide across offline and Ely.by accounts.
     // Our PineconeMC fork resolves the exact account ID in both CLI and IPC launches.
     let mut args = vec![
         "--dir".into(),
-        paths.data.to_string_lossy().into_owned(),
+        paths.mc().to_string_lossy().into_owned(),
         "--launch".into(),
         pack.instance_id.clone(),
         "--profile-id".into(),
@@ -756,13 +775,12 @@ pub fn open_pinecone(paths: &Paths, config: &AppConfig) -> Result<()> {
         || (selected.auth_mode == "ely" && ely_account(paths, config).is_ok())
     {
         select_account(paths, &selected, config)?;
-        sync_pinecone_accounts(paths)?;
     }
     spawn_pinecone(
         paths,
         &[
             "--dir".into(),
-            paths.data.to_string_lossy().into_owned(),
+            paths.mc().to_string_lossy().into_owned(),
             "--show-window".into(),
         ],
     )
@@ -795,6 +813,39 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     #[test]
+    fn pinecone_migration_keeps_launcher_data_and_downloads() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = Paths {
+            root: dir.path().to_path_buf(),
+            data: dir.path().join("data"),
+        };
+        fs::create_dir_all(paths.data.join("instances/GTNH"))?;
+        fs::create_dir_all(paths.data.join("downloads"))?;
+        fs::write(paths.data.join("instances/GTNH/instance.cfg"), b"game")?;
+        fs::write(paths.data.join("accounts.json"), b"account")?;
+        fs::write(paths.data.join("downloads/gtnh.zip"), b"download")?;
+        fs::write(paths.data.join("launcher-settings.json"), b"settings")?;
+        fs::write(paths.data.join("pack-state.json"), b"state")?;
+        migrate_pinecone_data(&paths)?;
+        migrate_pinecone_data(&paths)?;
+        assert_eq!(
+            fs::read(paths.mc().join("instances/GTNH/instance.cfg"))?,
+            b"game"
+        );
+        assert_eq!(fs::read(paths.mc().join("accounts.json"))?, b"account");
+        assert_eq!(
+            fs::read(paths.data.join("downloads/gtnh.zip"))?,
+            b"download"
+        );
+        assert_eq!(
+            fs::read(paths.data.join("launcher-settings.json"))?,
+            b"settings"
+        );
+        assert_eq!(fs::read(paths.data.join("pack-state.json"))?, b"state");
+        assert!(!paths.data.join("accounts.json").exists());
+        Ok(())
+    }
+    #[test]
     fn bundled_translation_survives_outdated_download() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let paths = Paths {
@@ -826,9 +877,9 @@ mod tests {
             root: dir.path().to_path_buf(),
             data: dir.path().join("data"),
         };
-        fs::create_dir_all(&paths.data)?;
+        fs::create_dir_all(paths.mc())?;
         fs::write(
-            paths.data.join("accounts.json"),
+            paths.mc().join("accounts.json"),
             serde_json::to_vec(&json!({
                 "formatVersion": 3,
                 "accounts": [
@@ -846,7 +897,7 @@ mod tests {
             "translations":{}
         }))?;
         assert_eq!(ensure_offline_account(&paths, "SameNick")?, "offline-id");
-        let accounts: Value = serde_json::from_slice(&fs::read(paths.data.join("accounts.json"))?)?;
+        let accounts: Value = serde_json::from_slice(&fs::read(paths.mc().join("accounts.json"))?)?;
         assert_eq!(accounts["accounts"][0]["active"], true);
         assert_eq!(accounts["accounts"][1]["active"], false);
         assert_eq!(
@@ -860,7 +911,7 @@ mod tests {
             language: "ru".into(),
         };
         assert_eq!(select_account(&paths, &selected, &config)?, "ely-id");
-        let accounts: Value = serde_json::from_slice(&fs::read(paths.data.join("accounts.json"))?)?;
+        let accounts: Value = serde_json::from_slice(&fs::read(paths.mc().join("accounts.json"))?)?;
         assert_eq!(accounts["accounts"][0]["active"], false);
         assert_eq!(accounts["accounts"][1]["active"], true);
         Ok(())
