@@ -11,7 +11,7 @@ cargo test --workspace
 cargo build --release --workspace
 ```
 
-Для портативного выпуска в корне лежат `laa-launcher` и `config`, а в `bin` — `laa-updater`, `laa-pack-editor` и папка `pinecone` с PineconeMC для целевой ОС и архитектуры. Java 8/25 не входит в архив: при первом запуске лаунчер загружает последнюю подходящую версию Eclipse Temurin, проверяет SHA-256 и хранит её в `bin/java`. Сборки Minecraft и пользовательские данные находятся в `data`. Рабочие папки `data` и `bin/java` нельзя включать в архив релиза.
+Для портативного выпуска в корне лежат `laa-launcher` и `config`, а в `bin` — `laa-updater`, `laa-pack-editor` и папка `pinecone` с PineconeMC для целевой ОС и архитектуры. Java 8/25 не входит в архив: при первом запуске лаунчер загружает последнюю подходящую версию Eclipse Temurin, проверяет SHA-256 и хранит её в `bin/java`. Сборки Minecraft, аккаунты, библиотеки и настройки PineconeMC находятся в `data/mc`. Загрузки сборок и настройки LAA Launcher остаются в `data`. При первом запуске после обновления прежние файлы PineconeMC переносятся в `data/mc`. Рабочие папки `data` и `bin/java` нельзя включать в архив релиза.
 
 Для входа Ely.by нужен наш форк PineconeMC на базе релиза 11.1.2, ветка `release-11.1.2-laa`, с поддержкой `--profile-id` и `--laa-login`. Код входа показывается в окне LAA Launcher; подтверждение проходит на сайте Ely.by в браузере или на телефоне. При совпадении ников офлайн-аккаунта и Ely.by лаунчер передаёт точный ID профиля.
 
@@ -39,7 +39,7 @@ Pack Editor загружает свои переводы из `laa-packs/i18n/ed
 
 После сохранения проекта `scripts/export_pack_v3.py` создаёт `.laapack`, `.laahash` и манифест из полного ZIP сборки. Скрипт принимает `--pack-id`, `--version`, `--instance-id`, `--archive`, `--profile-dir`, `--output` и HTTPS ссылки `--archive-url`, `--snapshot-url`, `--profile-url`. Публикуйте артефакты до манифеста; для обновлений добавляйте в `snapshots` подписи всех поддерживаемых предыдущих версий.
 
-`launcher-native.json` обновляется отдельно от сборок. В `assets` ключи платформ: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`. В каждом — HTTPS `url`, `size` и `sha256` ZIP. В ZIP лежат новые бинарники лаунчера, helper, конфиг и PineconeMC. Helper ждёт завершения старого процесса, сохраняет заменяемые файлы в `data/launcher-backups`, не заменяет `data` и `bin/java` и запускает новую версию. При ошибке запуска предыдущие файлы восстанавливаются. После успешного запуска новая версия удаляет временные файлы обновления из `data/downloads`, `data/launcher-staging` и `data/launcher-backups`; файлы сборок в `downloads` сохраняются.
+`launcher-native.json` обновляется отдельно от сборок. В `assets` ключи платформ: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`. В каждом — HTTPS `url`, `size` и `sha256` ZIP. В ZIP лежат новые бинарники лаунчера, helper, конфиг и PineconeMC. Helper ждёт завершения старого процесса, сохраняет заменяемые файлы в `data/launcher-backups`, не заменяет `data` и `bin/java` и запускает новую версию. При ошибке запуска предыдущие файлы восстанавливаются. После успешного запуска новая версия удаляет временные файлы обновления из `data/downloads`, `data/launcher-staging` и `data/launcher-backups`. После успешной установки сборки её ZIP и `.laahash` удаляются из `data/downloads`; другие файлы в этой папке сохраняются.
 
 ## Состояние платформ
 
