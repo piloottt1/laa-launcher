@@ -93,7 +93,9 @@ pub fn ffmpeg() -> PathBuf {
 pub fn ensure_ffmpeg() -> anyhow::Result<PathBuf> {
     use anyhow::{bail, Context};
     let found = ffmpeg();
-    if Command::new(&found)
+    let mut check = Command::new(&found);
+    hidden(&mut check);
+    if check
         .arg("-version")
         .output()
         .is_ok_and(|value| value.status.success())
