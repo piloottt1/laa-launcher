@@ -15,7 +15,11 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-fn import_media(source: &std::path::Path, project_root: &std::path::Path) -> Result<String> {
+fn import_media(
+    source: &std::path::Path,
+    project_root: &std::path::Path,
+    folder: &str,
+) -> Result<String> {
     let ext = source
         .extension()
         .and_then(|s| s.to_str())
@@ -30,7 +34,11 @@ fn import_media(source: &std::path::Path, project_root: &std::path::Path) -> Res
     if !crate::media::valid_video(source) {
         bail!("FFmpeg could not decode this video");
     }
-    let media_dir = project_root.join("assets/media");
+    let folder = if folder.is_empty() { "media" } else { folder };
+    if !valid_asset_path(folder) {
+        bail!("Invalid media folder");
+    }
+    let media_dir = project_root.join("assets").join(folder);
     fs::create_dir_all(&media_dir)?;
     let stem = source
         .file_stem()
@@ -46,7 +54,8 @@ fn import_media(source: &std::path::Path, project_root: &std::path::Path) -> Res
             }
         })
         .collect();
-    let name = format!("{}-{}.mp4", stem, uuid::Uuid::new_v4());
+    let stem = if stem.is_empty() { "clip" } else { &stem };
+    let name = unique_file_name(&media_dir, stem, "mp4");
     let final_path = media_dir.join(&name);
     let partial = media_dir.join(format!("{name}.part"));
     let result = (|| -> Result<()> {
@@ -98,7 +107,7 @@ fn import_media(source: &std::path::Path, project_root: &std::path::Path) -> Res
         let _ = fs::remove_file(&partial);
     }
     result?;
-    Ok(format!("media/{name}"))
+    Ok(format!("{folder}/{name}"))
 }
 
 #[cfg(target_os = "windows")]
@@ -145,6 +154,8 @@ struct Project {
     imported_assets: HashSet<String>,
     deleted_assets: HashSet<String>,
     selected_assets: HashSet<String>,
+    asset_folder: String,
+    created_dirs: HashSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -158,6 +169,7 @@ struct Snapshot {
     server: String,
     imported_assets: HashSet<String>,
     deleted_assets: HashSet<String>,
+    created_dirs: HashSet<String>,
 }
 
 impl Snapshot {
@@ -172,6 +184,7 @@ impl Snapshot {
             server: ui.get_server_input().to_string(),
             imported_assets: project.imported_assets.clone(),
             deleted_assets: project.deleted_assets.clone(),
+            created_dirs: project.created_dirs.clone(),
         }
     }
     fn dirty(&self, saved: &Self) -> bool {
@@ -183,6 +196,7 @@ impl Snapshot {
             || self.server != saved.server
             || self.imported_assets != saved.imported_assets
             || self.deleted_assets != saved.deleted_assets
+            || self.created_dirs != saved.created_dirs
     }
     fn restore(&self, project: &mut Project, ui: &EditorWindow, draft: &Rc<RefCell<Vec<String>>>) {
         project.profile = self.profile.clone();
@@ -193,6 +207,7 @@ impl Snapshot {
             .min(project.scenes().len().saturating_sub(1));
         project.imported_assets = self.imported_assets.clone();
         project.deleted_assets = self.deleted_assets.clone();
+        project.created_dirs = self.created_dirs.clone();
         project.selected_assets.clear();
         ui.set_accent_input(self.accent.clone().into());
         ui.set_preview_accent(parse_color(&self.accent));
@@ -308,6 +323,8 @@ impl Project {
             imported_assets: HashSet::new(),
             deleted_assets: HashSet::new(),
             selected_assets: HashSet::new(),
+            asset_folder: String::new(),
+            created_dirs: HashSet::new(),
         })
     }
     fn scenes(&self) -> &Vec<Value> {
@@ -358,13 +375,12 @@ impl Project {
                 if let (Some(asset), Some(source)) =
                     (layer["asset"].as_str(), layer["source"].as_str())
                 {
-                    if !asset.ends_with(".svg")
-                        || asset.contains("..")
-                        || asset.contains(['/', '\\', ':'])
-                    {
+                    if !asset.ends_with(".svg") || !valid_asset_path(asset) {
                         bail!("Invalid SVG asset path");
                     }
-                    fs::write(self.root.join("assets").join(asset), source)?;
+                    let path = self.root.join("assets").join(asset);
+                    fs::create_dir_all(path.parent().unwrap())?;
+                    fs::write(path, source)?;
                 }
             }
         }
@@ -391,6 +407,7 @@ impl Project {
         self.imported_assets.clear();
         self.deleted_assets.clear();
         self.selected_assets.clear();
+        self.created_dirs.clear();
         Ok(())
     }
 
@@ -401,6 +418,10 @@ impl Project {
         self.created_assets.clear();
         self.imported_assets.clear();
         self.deleted_assets.clear();
+        for dir in &self.created_dirs {
+            let _ = fs::remove_dir(self.root.join("assets").join(dir));
+        }
+        self.created_dirs.clear();
     }
 
     fn uses_asset(&self, asset: &str) -> bool {
@@ -416,6 +437,80 @@ impl Project {
             .flatten()
             .any(|font| font["asset"] == asset)
     }
+    fn rename_asset(&mut self, from: &str, name: &str) -> Result<String> {
+        if !valid_asset_path(from) || !valid_asset_path(name) || name.contains('/') {
+            bail!("Invalid asset name");
+        }
+        if std::path::Path::new(from).extension() != std::path::Path::new(name).extension() {
+            bail!("Keep the original file extension");
+        }
+        let parent = from
+            .rsplit_once('/')
+            .map(|(folder, _)| folder)
+            .unwrap_or("");
+        let to = if parent.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{parent}/{name}")
+        };
+        if from == to {
+            return Ok(to);
+        }
+        let base = self.root.join("assets");
+        if base.join(&to).exists() || self.deleted_assets.contains(&to) {
+            bail!("Asset name already exists");
+        }
+        fs::copy(base.join(from), base.join(&to))?;
+        self.created_assets.insert(to.clone());
+        self.imported_assets.insert(to.clone());
+        self.deleted_assets.insert(from.to_owned());
+        self.selected_assets.clear();
+        self.selected_assets.insert(to.clone());
+        for scene in self.scenes_mut() {
+            for layer in scene["layers"].as_array_mut().into_iter().flatten() {
+                if layer["asset"] == from {
+                    layer["asset"] = json!(&to);
+                }
+                if let Some(source) = layer["source"].as_str() {
+                    layer["source"] =
+                        json!(source
+                            .replace(&format!("{{asset:{from}}}"), &format!("{{asset:{to}}}")));
+                }
+            }
+        }
+        for font in self.profile["appearance"]["fonts"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            if font["asset"] == from {
+                font["asset"] = json!(&to);
+            }
+        }
+        Ok(to)
+    }
+}
+
+fn valid_asset_path(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(['\\', ':'])
+        && name
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != ".." && !part.ends_with('.'))
+}
+
+fn unique_file_name(dir: &std::path::Path, stem: &str, ext: &str) -> String {
+    for index in 1.. {
+        let name = if index == 1 {
+            format!("{stem}.{ext}")
+        } else {
+            format!("{stem}-{index}.{ext}")
+        };
+        if !dir.join(&name).exists() {
+            return name;
+        }
+    }
+    unreachable!()
 }
 
 fn asset_names(root: &std::path::Path) -> HashSet<String> {
@@ -838,56 +933,66 @@ fn refresh_translations(ui: &EditorWindow, project: &Project, selected: i32) {
 
 fn refresh_assets(ui: &EditorWindow, project: &Project) {
     let root = project.root.join("assets");
-    let mut pending = vec![root.clone()];
     let mut views = Vec::new();
-    while let Some(dir) = pending.pop() {
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    pending.push(path);
-                } else if let Ok(meta) = entry.metadata() {
-                    let label = path
-                        .strip_prefix(&root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    if project.deleted_assets.contains(&label)
+    let dir = root.join(&project.asset_folder);
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Ok(meta) = entry.metadata() {
+                let label = path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if !meta.is_dir()
+                    && (project.deleted_assets.contains(&label)
                         || (!project.base_assets.contains(&label)
                             && !project.imported_assets.contains(&label)
-                            && !project.uses_asset(&label))
-                    {
-                        continue;
-                    }
-                    views.push(EditorAssetView {
-                        path: label.clone().into(),
-                        size: format!(
+                            && !project.uses_asset(&label)))
+                {
+                    continue;
+                }
+                views.push(EditorAssetView {
+                    path: label.clone().into(),
+                    folder: meta.is_dir(),
+                    size: if meta.is_dir() {
+                        String::new()
+                    } else {
+                        format!(
                             "{} {}",
                             (meta.len() + 1023) / 1024,
                             crate::i18n::message("kilobytes")
                         )
-                        .into(),
-                        subtitle: "".into(),
-                        selected: project.selected_assets.contains(&label),
-                    });
-                }
+                    }
+                    .into(),
+                    subtitle: "".into(),
+                    selected: project.selected_assets.contains(&label),
+                });
             }
         }
     }
-    views.sort_by(|a, b| a.path.cmp(&b.path));
-    for name in ["Unbounded", "Manrope"] {
-        views.insert(
-            0,
-            EditorAssetView {
-                path: name.into(),
-                size: "".into(),
-                subtitle: crate::i18n::message("built_in").into(),
-                selected: false,
-            },
-        );
+    views.sort_by(|a, b| b.folder.cmp(&a.folder).then(a.path.cmp(&b.path)));
+    if project.asset_folder.is_empty() {
+        for name in ["Unbounded", "Manrope"] {
+            views.insert(
+                0,
+                EditorAssetView {
+                    path: name.into(),
+                    folder: false,
+                    size: "".into(),
+                    subtitle: crate::i18n::message("built_in").into(),
+                    selected: false,
+                },
+            );
+        }
     }
     ui.set_assets(ModelRc::new(VecModel::from(views)));
     ui.set_selected_assets_count(project.selected_assets.len() as i32);
+    ui.set_current_asset_folder(if project.asset_folder.is_empty() {
+        "assets/".into()
+    } else {
+        format!("assets/{}/", project.asset_folder).into()
+    });
 }
 
 fn apply(project: &mut Project, selected: usize, fields: &[String]) -> Result<()> {
@@ -1134,6 +1239,13 @@ pub fn run(root: PathBuf) -> Result<()> {
             let Some(asset) = ui.get_assets().row_data(index as usize) else {
                 return;
             };
+            if asset.folder {
+                let mut project = project.borrow_mut();
+                project.asset_folder = asset.path.to_string();
+                project.selected_assets.clear();
+                refresh_assets(&ui, &project);
+                return;
+            }
             let lower = asset.path.to_ascii_lowercase();
             if !lower.ends_with(".svg") && !crate::media::supported(&lower) {
                 ui.set_status(crate::i18n::message("choose_svg_asset").into());
@@ -1187,6 +1299,13 @@ pub fn run(root: PathBuf) -> Result<()> {
             if !asset.subtitle.is_empty() {
                 return;
             }
+            if asset.folder {
+                let mut project = project.borrow_mut();
+                project.asset_folder = asset.path.to_string();
+                project.selected_assets.clear();
+                refresh_assets(&ui, &project);
+                return;
+            }
             let name = asset.path.to_string();
             let mut project = project.borrow_mut();
             if !project.selected_assets.insert(name.clone()) {
@@ -1201,24 +1320,79 @@ pub fn run(root: PathBuf) -> Result<()> {
         ui.on_select_asset_folder(move || {
             let Some(ui) = weak.upgrade() else { return };
             let mut project = project.borrow_mut();
-            if project.selected_assets.len() != 1 {
-                ui.set_status(crate::i18n::message("select_one_asset").into());
+            project.asset_folder = project
+                .asset_folder
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_owned())
+                .unwrap_or_default();
+            project.selected_assets.clear();
+            refresh_assets(&ui, &project);
+        });
+    }
+    {
+        let project = project.clone();
+        let weak = ui.as_weak();
+        ui.on_create_asset_folder(move |name| {
+            let Some(ui) = weak.upgrade() else { return };
+            let name = name.trim();
+            if !valid_asset_path(name) || name.contains('/') {
+                ui.set_status(crate::i18n::message("invalid_asset_name").into());
                 return;
             }
-            let selected = project.selected_assets.iter().next().cloned().unwrap();
-            let Some((folder, _)) = selected.rsplit_once('/') else {
-                ui.set_status(crate::i18n::message("asset_no_folder").into());
+            let mut project = project.borrow_mut();
+            let relative = if project.asset_folder.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{}/{name}", project.asset_folder)
+            };
+            let path = project.root.join("assets").join(&relative);
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    project.created_dirs.insert(relative);
+                    refresh_assets(&ui, &project);
+                    ui.set_asset_folder_open(false);
+                }
+                Err(error) => ui.set_status(error.to_string().into()),
+            }
+        });
+    }
+    {
+        let project = project.clone();
+        let weak = ui.as_weak();
+        ui.on_start_rename_asset(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let project = project.borrow();
+            if project.selected_assets.len() != 1 {
+                return;
+            }
+            let name = project.selected_assets.iter().next().unwrap();
+            ui.set_asset_name_draft(name.rsplit('/').next().unwrap_or(name).into());
+            ui.set_asset_rename_open(true);
+        });
+    }
+    {
+        let project = project.clone();
+        let draft = draft.clone();
+        let weak = ui.as_weak();
+        ui.on_rename_asset(move |name| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut project = project.borrow_mut();
+            let Some(from) = project
+                .selected_assets
+                .iter()
+                .next()
+                .cloned()
+                .filter(|_| project.selected_assets.len() == 1)
+            else {
                 return;
             };
-            let prefix = format!("{folder}/");
-            let names: Vec<_> = ui
-                .get_assets()
-                .iter()
-                .filter(|asset| asset.subtitle.is_empty() && asset.path.starts_with(&prefix))
-                .map(|asset| asset.path.to_string())
-                .collect();
-            project.selected_assets.extend(names);
-            refresh_assets(&ui, &project);
+            match project.rename_asset(&from, name.trim()) {
+                Ok(_) => {
+                    refresh(&ui, &project, ui.get_selected_layer(), &draft);
+                    ui.set_asset_rename_open(false);
+                }
+                Err(error) => ui.set_status(error.to_string().into()),
+            }
         });
     }
     {
@@ -1850,15 +2024,21 @@ pub fn run(root: PathBuf) -> Result<()> {
                         return;
                     }
                     let project_root = project.borrow().root.clone();
+                    let folder = project.borrow().asset_folder.clone();
                     let (tx, rx) = mpsc::channel();
                     *media_rx.borrow_mut() = Some(rx);
                     ui.set_status(crate::i18n::message("checking_video").into());
                     std::thread::spawn(move || {
-                        let _ = tx.send(import_media(&source, &project_root));
+                        let _ = tx.send(import_media(&source, &project_root, &folder));
                     });
                     return;
                 }
-                let destination = project.borrow().root.join("assets").join(name);
+                let destination = project
+                    .borrow()
+                    .root
+                    .join("assets")
+                    .join(&project.borrow().asset_folder)
+                    .join(name);
                 let result = (|| -> Result<()> {
                     if !source.is_file() || destination.exists() {
                         bail!("File missing or asset name already exists");
@@ -1866,9 +2046,13 @@ pub fn run(root: PathBuf) -> Result<()> {
                     fs::create_dir_all(destination.parent().unwrap())?;
                     fs::copy(&source, &destination)?;
                     let mut project = project.borrow_mut();
-                    let asset = name.to_string_lossy().to_string();
+                    let asset = if project.asset_folder.is_empty() {
+                        name.to_string_lossy().to_string()
+                    } else {
+                        format!("{}/{}", project.asset_folder, name.to_string_lossy())
+                    };
                     project.created_assets.insert(asset.clone());
-                    project.imported_assets.insert(asset);
+                    project.imported_assets.insert(asset.clone());
                     if matches!(ext.as_str(), "ttf" | "otf") {
                         let family = source
                             .file_stem()
@@ -1878,7 +2062,7 @@ pub fn run(root: PathBuf) -> Result<()> {
                         project.profile["appearance"]["fonts"]
                             .as_array_mut()
                             .context("Missing fonts list")?
-                            .push(json!({"id":family,"asset":name.to_string_lossy()}));
+                            .push(json!({"id":family,"asset":asset}));
                         if let Ok(bytes) = fs::read(&destination) {
                             let mut collection = slint::fontique_012::shared_collection();
                             collection.register_fonts(
@@ -2167,6 +2351,35 @@ mod tests {
     }
 
     #[test]
+    fn renaming_asset_updates_references_and_can_be_discarded() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut project = empty_project(temp.path())?;
+        fs::create_dir_all(temp.path().join("assets/media"))?;
+        fs::write(temp.path().join("assets/media/old.mp4"), "video")?;
+        project.base_assets.insert("media/old.mp4".into());
+        project
+            .layers_mut()
+            .push(json!({"id":"clip","type":"video","asset":"media/old.mp4"}));
+        let renamed = project.rename_asset("media/old.mp4", "new.mp4")?;
+        assert_eq!(renamed, "media/new.mp4");
+        assert_eq!(project.layers()[0]["asset"], "media/new.mp4");
+        assert!(temp.path().join("assets/media/old.mp4").exists());
+        project.discard_assets();
+        assert!(!temp.path().join("assets/media/new.mp4").exists());
+        assert!(temp.path().join("assets/media/old.mp4").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn video_import_uses_readable_unique_names() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::write(temp.path().join("clip.mp4"), "first")?;
+        assert_eq!(unique_file_name(temp.path(), "clip", "mp4"), "clip-2.mp4");
+        assert_eq!(unique_file_name(temp.path(), "other", "mp4"), "other.mp4");
+        Ok(())
+    }
+
+    #[test]
     fn deleting_asset_waits_for_save_and_rejects_references() -> Result<()> {
         let temp = tempfile::tempdir()?;
         fs::create_dir_all(temp.path().join("assets"))?;
@@ -2239,7 +2452,7 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let asset = import_media(&source, temp.path())?;
+        let asset = import_media(&source, temp.path(), "")?;
         assert!(asset.ends_with(".mp4"));
         let media_path = temp.path().join("assets").join(asset);
         assert_ne!(fs::read(&media_path)?, fs::read(&source)?);
@@ -2329,6 +2542,7 @@ mod tests {
             server: String::new(),
             imported_assets: HashSet::new(),
             deleted_assets: HashSet::new(),
+            created_dirs: HashSet::new(),
         };
         let mut history = History::new(initial.clone());
         let mut edited = initial.clone();
