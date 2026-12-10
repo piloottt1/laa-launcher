@@ -1,8 +1,9 @@
+import { VideoControls } from "video-controls.slint";
 import "assets/Manrope.ttf";
 import "assets/Unbounded.ttf";
 
 export struct PackView { id: string, name: string, subtitle: string, description: string, version: string, installed-version: string, installed: bool }
-export struct CardLayer { picture: image, x: float, y: float, w: float, h: float, opacity: float, video-key: string, player: bool, paused: bool, muted: bool }
+export struct CardLayer { picture: image, x: float, y: float, w: float, h: float, opacity: float, video-key: string, player: bool, paused: bool, muted: bool, position: float, duration: float }
 export struct AccentPreset { hex: string, color: color }
 export struct Texts {
     packs: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
@@ -119,6 +120,7 @@ export component AppWindow inherits Window {
     callback auth-mode-changed(bool);
     callback media-tick();
     callback video-control(string, int);
+    callback video-seek(string, float);
     changed login-open => { if (root.login-open) { page-focus.focus(); } }
     changed activity-open => { if (root.activity-open) { page-focus.focus(); } }
     changed accent-modal-open => { if (root.accent-modal-open) { page-focus.focus(); } }
@@ -214,16 +216,13 @@ export component AppWindow inherits Window {
             width: parent.width * layer.w; height: parent.height * layer.h;
             background: transparent; opacity: layer.opacity;
             Image { width: parent.width; height: parent.height; source: layer.picture; image-fit: cover; }
-            if layer.player: Rectangle {
-                x: 8px * root.k; y: parent.height - 34px * root.k;
-                width: 96px * root.k; height: 27px * root.k;
-                border-radius: 7px * root.k; background: #071b12d9;
-                Text { x: 0px; width: 32px * root.k; height: parent.height; text: layer.paused ? "▶" : "Ⅱ"; color: white; font-size: 15px * root.k; horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea { x: 0px; width: 32px * root.k; height: parent.height; mouse-cursor: pointer; clicked => { root.video-control(layer.video-key, 0); } }
-                Text { x: 32px * root.k; width: 32px * root.k; height: parent.height; text: layer.muted ? "×" : "♪"; color: white; font-size: 17px * root.k; horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea { x: 32px * root.k; width: 32px * root.k; height: parent.height; mouse-cursor: pointer; clicked => { root.video-control(layer.video-key, 1); } }
-                Text { x: 64px * root.k; width: 32px * root.k; height: parent.height; text: "↻"; color: white; font-size: 19px * root.k; horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea { x: 64px * root.k; width: 32px * root.k; height: parent.height; mouse-cursor: pointer; clicked => { root.video-control(layer.video-key, 2); } }
+            if layer.player && self.width >= 90px * root.k && self.height >= 49px * root.k: VideoControls {
+                x: 4px * root.k; y: parent.height - self.height - 4px * root.k;
+                width: Math.min(220px * root.k, parent.width - 8px * root.k);
+                zoom: root.k; accent: root.accent-soft-color;
+                paused: layer.paused; muted: layer.muted; position: layer.position; duration: layer.duration;
+                action(action) => { root.video-control(layer.video-key, action); }
+                seek(fraction) => { root.video-seek(layer.video-key, fraction); }
             }
         }
     }
@@ -365,9 +364,9 @@ export component AppWindow inherits Window {
         TouchArea { width: parent.width; height: parent.height; }
         activity-card := Rectangle {
             property <length> action-y: activity-message-view.y + activity-message-view.height + 14px * root.k;
-            x: (parent.width - (activity-error ? 380px : 330px) * root.k) / 2;
+            x: (parent.width - (activity-error ? 380px : 370px) * root.k) / 2;
             y: (parent.height - self.height) / 2;
-            width: (activity-error ? 380px : 330px) * root.k;
+            width: (activity-error ? 380px : 370px) * root.k;
             height: activity-error ? action-y + 52px * root.k
                 : activity-note ? action-y + (activity-has-progress ? 51px : 37px) * root.k
                 : activity-has-progress ? action-y + 21px * root.k

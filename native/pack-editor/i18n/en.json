@@ -95,5 +95,13 @@
   "saved_project": "Saved: {path}",
   "file_imported": "File imported",
   "invalid_color": "Color must be #RRGGBB",
-  "video_player": "Show player controls"
+  "video_player": "Show player controls",
+  "preview_fit": "Fit",
+  "preview_fill": "Fill",
+  "asset_copy": "Copy",
+  "asset_move": "Move",
+  "asset_paste": "Paste",
+  "asset_choose_destination": "Open the destination folder and click Paste",
+  "asset_transfer_done": "Changes take effect when you save the project",
+  "asset_transfer_conflict": "A destination file already exists or a source file was removed"
 }

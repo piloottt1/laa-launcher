@@ -26,7 +26,7 @@ mod transfer;
 mod update;
 
 use crate::core::{AppConfig, Catalog, Pack, Paths, Settings};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -522,6 +522,10 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, _frame_tick: u64) {
                     paused: media_asset
                         .map(|p| media::state(&format!("{video_prefix}{p}")).0)
                         .unwrap_or(false),
+                    position: media_asset
+                        .map_or(0., |p| media::timeline(&format!("{video_prefix}{p}")).0),
+                    duration: media_asset
+                        .map_or(0., |p| media::timeline(&format!("{video_prefix}{p}")).1),
                     muted: media_asset
                         .map(|p| media::state(&format!("{video_prefix}{p}")).1)
                         .unwrap_or(false),
@@ -530,9 +534,15 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, _frame_tick: u64) {
         }
     }
     layers.sort_by_key(|entry| entry.0);
-    ui.set_card_layers(ModelRc::new(VecModel::from(
-        layers.into_iter().map(|entry| entry.1).collect::<Vec<_>>(),
-    )));
+    let layers = layers.into_iter().map(|entry| entry.1).collect::<Vec<_>>();
+    let prior = ui.get_card_layers();
+    if prior.row_count() == layers.len() {
+        for (index, layer) in layers.into_iter().enumerate() {
+            prior.set_row_data(index, layer);
+        }
+    } else {
+        ui.set_card_layers(ModelRc::new(VecModel::from(layers)));
+    }
     ui.set_has_media(has_media);
     ui.set_custom_card(true);
 }
@@ -1088,6 +1098,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = ui.as_weak();
         let catalog_ref = catalog.clone();
         let paths = paths.clone();
+        ui.on_video_seek(|key, fraction| media::seek(key.as_str(), fraction));
         ui.on_video_control(move |key, action| {
             let key = key.as_str();
             match action {

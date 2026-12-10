@@ -1,9 +1,10 @@
+import { VideoControls } from "video-controls.slint";
 export global I18n { pure callback translate(string) -> string; }
 
 import "assets/Manrope.ttf";
 import "assets/Unbounded.ttf";
 
-export struct EditorLayerView { id: string, kind: string, picture: image, x: float, y: float, w: float, h: float, opacity: float, video-key: string, player: bool, paused: bool, muted: bool }
+export struct EditorLayerView { id: string, kind: string, picture: image, x: float, y: float, w: float, h: float, opacity: float, video-key: string, player: bool, paused: bool, muted: bool, position: float, duration: float }
 export struct EditorSceneView { id: string, versions: string }
 export struct EditorAssetView { path: string, size: string, subtitle: string, selected: bool, folder: bool }
 export struct EditorTranslationView { key: string, ru: string, en: string }
@@ -155,6 +156,9 @@ export component EditorWindow inherits Window {
     callback confirm-delete-asset();
     callback toggle-asset-selection(int);
     callback select-asset-folder();
+    callback copy-assets(bool);
+    callback paste-assets();
+    in property <bool> asset-clipboard-ready: false;
     callback create-asset-folder(string);
     callback rename-asset(string);
     callback start-rename-asset();
@@ -166,6 +170,8 @@ export component EditorWindow inherits Window {
     callback open-preview-color-picker();
     callback preview-changed();
     callback preview-video-control(string, int);
+    callback preview-video-seek(string, float);
+    in-out property <bool> preview-fill: false;
     callback picker-hue-changed(float);
     callback picker-sv-changed(float, float);
     callback picker-text-changed(string);
@@ -288,11 +294,12 @@ export component EditorWindow inherits Window {
     if root.editor-tab == 0: Rectangle { x: 254px; y: 126px; width: parent.width - 670px; height: parent.height - 140px; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? @linear-gradient(145deg, #113e25, #0c2b1b) : @linear-gradient(145deg, root.theme-accent.darker(74%), root.theme-accent.darker(85%));
         drop-shadow-offset-y: 14px; drop-shadow-blur: 32px; drop-shadow-color: #00000088;
         Text { x: 24px; y: 17px; text: I18n.translate("preview_heading"); color: root.editor-soft; font-size: 11px; font-weight: 800; }
-        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 282px; y: 10px; width: 64px; height: 30px; label: root.preview-language == "ru" ? "RU" : "EN"; clicked => { root.preview-language = root.preview-language == "ru" ? "en" : "ru"; root.preview-changed(); } }
-        Rectangle { x: parent.width - 209px; y: 12px; width: 27px; height: 27px; border-radius: 7px; border-width: 1px; border-color: white; background: root.preview-accent;
+        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 233px; y: 10px; width: 44px; height: 30px; label: root.preview-language == "ru" ? "RU" : "EN"; clicked => { root.preview-language = root.preview-language == "ru" ? "en" : "ru"; root.preview-changed(); } }
+        Rectangle { x: parent.width - 183px; y: 12px; width: 27px; height: 27px; border-radius: 7px; border-width: 1px; border-color: white; background: root.preview-accent;
             TouchArea { mouse-cursor: pointer; clicked => { root.open-preview-color-picker(); } }
         }
-        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 155px; y: 10px; width: 130px; height: 30px; label: I18n.translate("refresh_preview"); clicked => { root.refresh-preview(); } }
+        DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 148px; y: 10px; width: 130px; height: 30px; label: I18n.translate("refresh_preview"); clicked => { root.refresh-preview(); } }
+        DarkButton { x: parent.width - 331px; y: 10px; width: 92px; height: 30px; idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); label: root.preview-fill ? I18n.translate("preview_fit") : I18n.translate("preview_fill"); clicked => { root.preview-fill = !root.preview-fill; } }
         preview := Rectangle { x: 24px; y: 52px; width: parent.width - 48px; height: Math.min(parent.height - 112px, (parent.width - 48px) * 360 / 730); clip: true; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? @linear-gradient(140deg, #064b14, #008115) : @linear-gradient(140deg, root.theme-accent.darker(68%), root.theme-accent.darker(39%)); animate background { duration: 450ms; }
             preview-hit := TouchArea {
                 mouse-cursor: grab;
@@ -314,21 +321,23 @@ export component EditorWindow inherits Window {
                 x: parent.width * item.x; y: parent.height * item.y;
                 width: parent.width * item.w; height: parent.height * item.h;
                 background: transparent; opacity: item.opacity;
-                if item.kind == "svg" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: contain; }
-                if item.player: Rectangle { x: 8px; y: parent.height - 30px; width: 93px; height: 26px; border-radius: 7px; background: #071b12d9;
-                    Image { x: 7px; y: 5px; width: 17px; height: 17px; source: item.paused ? @image-url("assets/play.svg") : @image-url("assets/pause.svg"); }
-                    TouchArea { width: 31px; height: parent.height; mouse-cursor: pointer; clicked => { root.preview-video-control(item.video-key, 0); } }
-                    Image { x: 38px; y: 5px; width: 17px; height: 17px; source: item.muted ? @image-url("assets/mute.svg") : @image-url("assets/volume.svg"); }
-                    TouchArea { x: 31px; width: 31px; height: parent.height; mouse-cursor: pointer; clicked => { root.preview-video-control(item.video-key, 1); } }
-                    Image { x: 69px; y: 5px; width: 17px; height: 17px; source: @image-url("assets/restart.svg"); }
-                    TouchArea { x: 62px; width: 31px; height: parent.height; mouse-cursor: pointer; clicked => { root.preview-video-control(item.video-key, 2); } }
-                }
+                if item.kind == "svg" || item.kind == "gif" || item.kind == "video": Image { width: parent.width; height: parent.height; source: item.picture; image-fit: root.preview-fill ? cover : contain; }
                 Rectangle { width: parent.width; height: parent.height; background: transparent; border-width: index == root.selected-layer ? 1px : 0px; border-color: root.editor-soft; }
                 if index == root.selected-layer: Rectangle {
                     x: parent.width - 7px; y: parent.height - 7px;
                     width: 7px; height: 7px; border-radius: 2px;
                     background: root.editor-soft;
                 }
+            }
+            for item in root.layers: VideoControls {
+                z: 10;
+                visible: item.player && item.w * preview.width >= 90px && item.h * preview.height >= 49px;
+                x: item.x * preview.width + 4px;
+                y: (item.y + item.h) * preview.height - self.height - 4px;
+                width: Math.min(220px, item.w * preview.width - 8px);
+                paused: item.paused; muted: item.muted; position: item.position; duration: item.duration; accent: root.editor-soft;
+                action(action) => { root.preview-video-control(item.video-key, action); }
+                seek(fraction) => { root.preview-video-seek(item.video-key, fraction); }
             }
         }
         Text { x: 24px; y: parent.height - 46px; width: parent.width - 48px; text: root.status; color: root.editor-soft; font-size: 11px; }
@@ -362,7 +371,7 @@ export component EditorWindow inherits Window {
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 246px; y: 100px; width: 42px; height: 40px; label: "…"; clicked => { root.choose-import-files(); } }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: parent.width - 196px; y: 100px; width: 168px; label: I18n.translate("import"); clicked => { root.import-asset(); } }
         Text { x: 28px; y: 151px; width: parent.width - 56px; height: 22px; text: root.current-asset-folder; color: root.editor-soft; font-size: 12px; }
-        Flickable { x: 28px; y: 180px; width: parent.width - 56px; height: parent.height - 258px; content-height: root.assets.length * 52px;
+        Flickable { x: 28px; y: 180px; width: parent.width - 56px; height: parent.height - 284px; content-height: root.assets.length * 52px;
             for asset[index] in root.assets: Rectangle { x: 0px; y: index * 52px; width: parent.width; height: 48px; background: asset.selected ? root.theme-accent.darker(28%) : root.editor-default ? (Math.mod(index, 2) == 0 ? #1a3825 : #203c2b) : (Math.mod(index, 2) == 0 ? root.theme-accent.darker(70%) : root.theme-accent.darker(63%)); border-radius: 9px;
                 TouchArea { mouse-cursor: pointer; clicked => { root.toggle-asset-selection(index); } }
                 Text { x: 12px; y: asset.subtitle == "" ? 0px : 5px; width: parent.width - 170px; height: asset.subtitle == "" ? parent.height : 21px; text: asset.folder ? asset.path + "/" : asset.path; color: white; font-size: 12px; vertical-alignment: center; }
@@ -371,10 +380,14 @@ export component EditorWindow inherits Window {
                 CopyButton { accent: root.theme-accent; x: parent.width - 40px; y: 12px; clicked => { root.copy-value(asset.path); } }
             }
         }
+        Text { x: 28px; y: parent.height - 92px; width: parent.width - 56px; height: 20px; text: root.status; overflow: elide; color: root.editor-soft; font-size: 11px; }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 28px; y: parent.height - 62px; width: 120px; label: I18n.translate("folder_up"); clicked => { root.select-asset-folder(); } }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 156px; y: parent.height - 62px; width: 150px; label: I18n.translate("new_folder"); clicked => { root.asset-name-draft = ""; root.asset-folder-open = true; } }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 314px; y: parent.height - 62px; width: 150px; label: I18n.translate("rename"); clicked => { root.start-rename-asset(); } }
         DarkButton { idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); x: 472px; y: parent.height - 62px; width: 150px; label: I18n.translate("delete") + " (" + root.selected-assets-count + ")"; clicked => { if root.selected-assets-count > 0 { root.asset-delete-open = true; } } }
+        DarkButton { x: 630px; y: parent.height - 62px; width: 100px; idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); label: I18n.translate("asset_copy"); opacity: root.selected-assets-count > 0 ? 1 : 0.5; clicked => { if root.selected-assets-count > 0 { root.copy-assets(false); } } }
+        DarkButton { x: 736px; y: parent.height - 62px; width: 100px; idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); label: I18n.translate("asset_move"); opacity: root.selected-assets-count > 0 ? 1 : 0.5; clicked => { if root.selected-assets-count > 0 { root.copy-assets(true); } } }
+        DarkButton { x: 842px; y: parent.height - 62px; width: 100px; idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); label: I18n.translate("asset_paste"); opacity: root.asset-clipboard-ready ? 1 : 0.5; clicked => { if root.asset-clipboard-ready { root.paste-assets(); } } }
     }
     if root.editor-tab == 2: Rectangle { x: 14px; y: 126px; width: parent.width - 28px; height: parent.height - 140px; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? @linear-gradient(145deg, #113e25, #0c2b1b) : @linear-gradient(145deg, root.theme-accent.darker(74%), root.theme-accent.darker(85%));
         drop-shadow-offset-y: 14px; drop-shadow-blur: 32px; drop-shadow-color: #00000088;
@@ -411,7 +424,7 @@ export component EditorWindow inherits Window {
         TouchArea { }
         Rectangle { width: 460px; height: 420px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? #173324 : root.theme-accent.darker(77%);
             Text { x: 24px; y: 22px; text: I18n.translate("choose_asset"); color: white; font-family: "Unbounded"; font-size: 18px; }
-            DarkButton { x: 24px; y: 60px; width: 105px; height: 34px; label: I18n.translate("folder_up"); idle-color: root.editor-button; clicked => { root.select-asset-folder(); } }
+            DarkButton { x: 24px; y: 60px; width: 105px; height: 34px; label: I18n.translate("folder_up"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { root.select-asset-folder(); } }
             Text { x: 140px; y: 66px; width: parent.width - 164px; height: 26px; text: root.current-asset-folder; color: root.editor-soft; font-size: 11px; overflow: elide; vertical-alignment: center; }
             Flickable { x: 24px; y: 105px; width: parent.width - 48px; height: 250px; content-height: root.assets.length * 42px;
                 for asset[index] in root.assets: Rectangle { y: index * 42px; width: parent.width; height: 38px; border-radius: 8px; background: asset-hit.has-hover ? root.theme-accent.darker(35%) : root.editor-button;
@@ -430,8 +443,8 @@ export component EditorWindow inherits Window {
             Rectangle { x: 24px; y: 72px; width: parent.width - 48px; height: 42px; border-radius: 8px; border-width: 1px; border-color: root.editor-border; background: root.theme-accent.darker(85%);
                 TextInput { x: 12px; y: 8px; width: parent.width - 24px; height: 26px; text <=> root.asset-name-draft; color: white; font-size: 13px; vertical-alignment: center; }
             }
-            DarkButton { x: 24px; y: 150px; width: 195px; label: I18n.translate("cancel"); idle-color: root.editor-button; clicked => { root.asset-folder-open = false; root.asset-rename-open = false; } }
-            DarkButton { x: 250px; y: 150px; width: 195px; label: root.asset-folder-open ? I18n.translate("create") : I18n.translate("rename"); idle-color: root.editor-button; clicked => { if root.asset-folder-open { root.create-asset-folder(root.asset-name-draft); } else { root.rename-asset(root.asset-name-draft); } } }
+            DarkButton { x: 24px; y: 150px; width: 195px; label: I18n.translate("cancel"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { root.asset-folder-open = false; root.asset-rename-open = false; } }
+            DarkButton { x: 250px; y: 150px; width: 195px; label: root.asset-folder-open ? I18n.translate("create") : I18n.translate("rename"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { if root.asset-folder-open { root.create-asset-folder(root.asset-name-draft); } else { root.rename-asset(root.asset-name-draft); } } }
         }
     }
     if root.asset-delete-open: Rectangle {
@@ -440,8 +453,8 @@ export component EditorWindow inherits Window {
         Rectangle { width: 470px; height: 210px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; border-radius: 18px; border-width: 1px; border-color: root.editor-border; background: root.editor-default ? #173324 : root.theme-accent.darker(77%);
             Text { x: 24px; y: 22px; text: I18n.translate("delete_files_title"); color: white; font-family: "Unbounded"; font-size: 18px; }
             Text { x: 24px; y: 75px; width: parent.width - 48px; text: I18n.translate("selected_files_label") + " " + root.selected-assets-count; color: root.editor-soft; overflow: elide; }
-            DarkButton { x: 24px; y: 147px; width: 195px; label: I18n.translate("cancel"); idle-color: root.editor-button; clicked => { root.asset-delete-open = false; } }
-            DarkButton { x: 250px; y: 147px; width: 195px; label: I18n.translate("delete"); idle-color: root.editor-button; clicked => { root.confirm-delete-asset(); root.asset-delete-open = false; } }
+            DarkButton { x: 24px; y: 147px; width: 195px; label: I18n.translate("cancel"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { root.asset-delete-open = false; } }
+            DarkButton { x: 250px; y: 147px; width: 195px; label: I18n.translate("delete"); idle-color: root.editor-button; hover-color: root.theme-accent.darker(32%); clicked => { root.confirm-delete-asset(); root.asset-delete-open = false; } }
         }
     }
     if root.color-picker-open: Rectangle {

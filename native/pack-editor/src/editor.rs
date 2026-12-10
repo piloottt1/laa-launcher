@@ -453,28 +453,93 @@ impl Project {
         } else {
             format!("{parent}/{name}")
         };
-        if from == to {
-            return Ok(to);
-        }
+        self.transfer_assets(&[(from.to_owned(), to.clone())], true)?;
+        Ok(to)
+    }
+
+    fn transfer_assets(&mut self, transfers: &[(String, String)], moving: bool) -> Result<()> {
         let base = self.root.join("assets");
-        if base.join(&to).exists() || self.deleted_assets.contains(&to) {
-            bail!("Asset name already exists");
+        let mut targets = HashSet::new();
+        let mut staged = Vec::<&str>::new();
+        for (from, to) in transfers {
+            if from == to && moving {
+                continue;
+            }
+            if !valid_asset_path(from)
+                || !valid_asset_path(to)
+                || self.deleted_assets.contains(from)
+                || self.deleted_assets.contains(to)
+                || base.join(to).exists()
+                || !targets.insert(to.to_lowercase())
+            {
+                bail!("{}", crate::i18n::message("asset_transfer_conflict"));
+            }
+            let source = base.join(from);
+            let destination = base.join(to);
+            if !fs::symlink_metadata(&source)?.file_type().is_file()
+                || !source.canonicalize()?.starts_with(base.canonicalize()?)
+                || !destination
+                    .parent()
+                    .unwrap()
+                    .canonicalize()?
+                    .starts_with(base.canonicalize()?)
+            {
+                bail!("Invalid asset path");
+            }
         }
-        fs::copy(base.join(from), base.join(&to))?;
-        self.created_assets.insert(to.clone());
-        self.imported_assets.insert(to.clone());
-        self.deleted_assets.insert(from.to_owned());
+        for (from, to) in transfers {
+            if from == to && moving {
+                continue;
+            }
+            let result = (|| -> Result<()> {
+                let destination = base.join(to);
+                let mut temporary = tempfile::NamedTempFile::new_in(destination.parent().unwrap())?;
+                std::io::copy(&mut fs::File::open(base.join(from))?, &mut temporary)?;
+                temporary.persist_noclobber(destination)?;
+                Ok(())
+            })();
+            if let Err(error) = result {
+                for path in staged {
+                    let _ = fs::remove_file(base.join(path));
+                }
+                return Err(error);
+            }
+            staged.push(to);
+        }
         self.selected_assets.clear();
-        self.selected_assets.insert(to.clone());
+        for (from, to) in transfers {
+            self.selected_assets.insert(to.clone());
+            if from == to && moving {
+                continue;
+            }
+            self.created_assets.insert(to.clone());
+            self.imported_assets.insert(to.clone());
+            if moving {
+                self.deleted_assets.insert(from.clone());
+                self.replace_asset_references(from, to);
+            }
+        }
+        Ok(())
+    }
+
+    fn replace_asset_references(&mut self, from: &str, to: &str) {
+        let base = self.root.join("assets");
+        let old_token = format!("{{asset:{from}}}");
+        let new_token = format!("{{asset:{to}}}");
         for scene in self.scenes_mut() {
             for layer in scene["layers"].as_array_mut().into_iter().flatten() {
                 if layer["asset"] == from {
-                    layer["asset"] = json!(&to);
+                    layer["asset"] = json!(to);
                 }
-                if let Some(source) = layer["source"].as_str() {
-                    layer["source"] =
-                        json!(source
-                            .replace(&format!("{{asset:{from}}}"), &format!("{{asset:{to}}}")));
+                let svg = layer["source"].as_str().map(str::to_owned).or_else(|| {
+                    let asset = layer["asset"].as_str()?;
+                    if layer["type"] != "svg" || !valid_asset_path(asset) {
+                        return None;
+                    }
+                    fs::read_to_string(base.join(asset)).ok()
+                });
+                if let Some(source) = svg.filter(|source| source.contains(&old_token)) {
+                    layer["source"] = json!(source.replace(&old_token, &new_token));
                 }
             }
         }
@@ -484,10 +549,9 @@ impl Project {
             .flatten()
         {
             if font["asset"] == from {
-                font["asset"] = json!(&to);
+                font["asset"] = json!(to);
             }
         }
-        Ok(to)
     }
 }
 
@@ -758,6 +822,8 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                 player,
                 paused: crate::media::state(&video_key).0,
                 muted: crate::media::state(&video_key).1,
+                position: crate::media::timeline(&video_key).0,
+                duration: crate::media::timeline(&video_key).1,
             }
         })
         .collect::<Vec<_>>();
@@ -797,6 +863,7 @@ fn refresh_video_frames(ui: &EditorWindow, project: &Project) {
         view.player = player;
         view.video_key = key.clone().into();
         (view.paused, view.muted) = crate::media::state(&key);
+        (view.position, view.duration) = crate::media::timeline(&key);
         model.set_row_data(index, view);
     }
 }
@@ -1113,6 +1180,7 @@ pub fn run(root: PathBuf) -> Result<()> {
     let media_rx: Rc<RefCell<Option<mpsc::Receiver<Result<String>>>>> = Rc::new(RefCell::new(None));
     let pending_imports = Rc::new(RefCell::new(VecDeque::<PathBuf>::new()));
     let ui = EditorWindow::new()?;
+    ui.on_preview_video_seek(|key, fraction| crate::media::seek(key.as_str(), fraction));
     if let Some(data) = theme::data_dir() {
         crate::i18n::refresh_async(&data);
         ui.global::<crate::I18n>()
@@ -1416,6 +1484,54 @@ pub fn run(root: PathBuf) -> Result<()> {
             }
             refresh_assets(&ui, &project);
             ui.set_status(crate::i18n::message("asset_delete_pending").into());
+        });
+    }
+    {
+        let clipboard = Rc::new(RefCell::new((Vec::<String>::new(), false)));
+        let project_for_clipboard = project.clone();
+        let weak = ui.as_weak();
+        let selected = clipboard.clone();
+        ui.on_copy_assets(move |moving| {
+            let Some(ui) = weak.upgrade() else { return };
+            let files = &project_for_clipboard.borrow().selected_assets;
+            if files.is_empty() {
+                return;
+            }
+            *selected.borrow_mut() = (files.iter().cloned().collect(), moving);
+            ui.set_asset_clipboard_ready(true);
+            ui.set_status(crate::i18n::message("asset_choose_destination").into());
+        });
+        let project = project.clone();
+        let draft = draft.clone();
+        let weak = ui.as_weak();
+        ui.on_paste_assets(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut project = project.borrow_mut();
+            let mut clipboard = clipboard.borrow_mut();
+            let (files, moving) = &*clipboard;
+            let transfers = files
+                .iter()
+                .map(|from| {
+                    let name = from.rsplit('/').next().unwrap_or(from);
+                    let to = if project.asset_folder.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{}/{name}", project.asset_folder)
+                    };
+                    (from.clone(), to)
+                })
+                .collect::<Vec<_>>();
+            match project.transfer_assets(&transfers, *moving) {
+                Ok(()) => {
+                    if *moving {
+                        clipboard.0.clear();
+                        ui.set_asset_clipboard_ready(false);
+                    }
+                    refresh(&ui, &project, ui.get_selected_layer(), &draft);
+                    ui.set_status(crate::i18n::message("asset_transfer_done").into());
+                }
+                Err(error) => ui.set_status(error.to_string().into()),
+            }
         });
     }
     let history = Rc::new(RefCell::new(History::new(Snapshot::capture(
@@ -2330,6 +2446,91 @@ mod tests {
         fs::write(root.join("lang/ru.json"), "{}")?;
         fs::write(root.join("lang/en.json"), "{}")?;
         Project::open(root.to_path_buf())
+    }
+
+    #[test]
+    fn preview_player_captures_clicks_before_layer_transform() -> Result<()> {
+        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+        use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
+
+        struct TestPlatform;
+        impl Platform for TestPlatform {
+            fn create_window_adapter(
+                &self,
+            ) -> std::result::Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
+        let ui = EditorWindow::new()?;
+        ui.window().set_size(slint::LogicalSize::new(1320., 780.));
+        ui.set_layers(ModelRc::new(VecModel::from(vec![EditorLayerView {
+            x: 0.1,
+            y: 0.1,
+            w: 0.8,
+            h: 0.8,
+            player: true,
+            duration: 10.,
+            video_key: "test".into(),
+            ..Default::default()
+        }])));
+        let action = Rc::new(Cell::new(-1));
+        let pressed = action.clone();
+        ui.on_preview_video_control(move |_, id| pressed.set(id));
+        let started = Rc::new(Cell::new(0));
+        let dragging = started.clone();
+        ui.on_begin_transform(move |_, _| dragging.set(dragging.get() + 1));
+        let seek = Rc::new(Cell::new(-1.));
+        let seeked = seek.clone();
+        ui.on_preview_video_seek(move |_, fraction| seeked.set(fraction));
+        ui.show()?;
+        let click = |x, y| {
+            let position = slint::LogicalPosition::new(x, y);
+            ui.window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
+            ui.window().dispatch_event(WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            });
+        };
+        // The player spans x=340.2..560.2 and starts at y=396.2 at this window size.
+        click(356., 425.);
+        assert_eq!(action.get(), 0);
+        click(450., 406.);
+        assert!((seek.get() - 0.5f32).abs() < 0.04);
+        assert_eq!(started.get(), 0);
+        click(370., 290.);
+        assert_eq!(started.get(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn asset_transfer_copies_files_and_only_moves_references_on_move() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut project = empty_project(temp.path())?;
+        let assets = temp.path().join("assets");
+        fs::create_dir(assets.join("folder"))?;
+        fs::write(assets.join("graphic.png"), "image")?;
+        fs::write(assets.join("card.svg"), "<svg>{asset:graphic.png}</svg>")?;
+        project
+            .layers_mut()
+            .push(json!({"type":"svg","asset":"card.svg"}));
+        project.transfer_assets(&[("graphic.png".into(), "folder/copy.png".into())], false)?;
+        assert!(project.layers()[0]["source"].is_null());
+        project.transfer_assets(&[("graphic.png".into(), "folder/graphic.png".into())], true)?;
+        assert_eq!(
+            project.layers()[0]["source"],
+            "<svg>{asset:folder/graphic.png}</svg>"
+        );
+        project.save()?;
+        assert!(!assets.join("graphic.png").exists());
+        assert!(assets.join("folder/copy.png").is_file());
+        assert!(assets.join("folder/graphic.png").is_file());
+        Ok(())
     }
 
     #[test]
