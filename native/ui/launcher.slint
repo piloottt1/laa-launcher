@@ -364,12 +364,14 @@ export component AppWindow inherits Window {
         x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #000000b0;
         TouchArea { width: parent.width; height: parent.height; }
         activity-card := Rectangle {
-            property <length> action-y: activity-message-view.y + activity-message-view.height + 18px * root.k;
+            property <length> action-y: activity-message-view.y + activity-message-view.height + 14px * root.k;
             x: (parent.width - (activity-error ? 380px : 330px) * root.k) / 2;
             y: (parent.height - self.height) / 2;
             width: (activity-error ? 380px : 330px) * root.k;
-            height: action-y + (activity-error ? 38px : activity-has-progress ? 7px : 0px) * root.k
-                + (activity-note ? (activity-has-progress ? 30px : 23px) : 0px) * root.k + 20px * root.k;
+            height: activity-error ? action-y + 52px * root.k
+                : activity-note ? action-y + (activity-has-progress ? 51px : 37px) * root.k
+                : activity-has-progress ? action-y + 21px * root.k
+                : activity-message-view.y + activity-message-view.height + 14px * root.k;
             border-radius: 16px * root.k; border-width: 1px * root.k; border-color: root.accent-soft-color;
             background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
             drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #000000a0;
