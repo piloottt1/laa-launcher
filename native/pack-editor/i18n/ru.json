@@ -95,5 +95,13 @@
   "saved_project": "Сохранено: {path}",
   "file_imported": "Файл импортирован",
   "invalid_color": "Цвет должен быть в формате #RRGGBB",
-  "video_player": "Показывать плеер"
+  "video_player": "Показывать плеер",
+  "preview_fit": "Вписать",
+  "preview_fill": "Заполнить",
+  "asset_copy": "Копировать",
+  "asset_move": "Переместить",
+  "asset_paste": "Вставить",
+  "asset_choose_destination": "Открой папку назначения и нажми «Вставить»",
+  "asset_transfer_done": "Изменения вступят в силу при сохранении проекта",
+  "asset_transfer_conflict": "Файл с таким именем уже есть или исходный файл удалён"
 }

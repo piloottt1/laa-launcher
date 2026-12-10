@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{Result as WinResult, PCWSTR};
@@ -191,12 +191,21 @@ fn video_frame(bytes: &[u8], width: u32, height: u32, stride: i32) -> Option<Vec
     Some(result)
 }
 
+fn position_reader(source: &IMFSourceReader, offset: u64) {
+    if offset != 0 {
+        let position =
+            windows::Win32::System::Com::StructuredStorage::PROPVARIANT::from(offset as i64);
+        let _ = unsafe { source.SetCurrentPosition(&windows::core::GUID::zeroed(), &position) };
+    }
+}
+
 fn play_audio(
     path: PathBuf,
     paused: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     looping: bool,
+    offset: u64,
     _keep: Option<Arc<tempfile::NamedTempFile>>,
 ) {
     let Ok(_com) = ComSession::start() else {
@@ -217,6 +226,7 @@ fn play_audio(
         let Ok(format) = configure(&source, true) else {
             break;
         };
+        position_reader(&source, offset);
         let channels = unsafe { format.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.unwrap_or(2) as u16;
         let rate = unsafe { format.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.unwrap_or(44_100);
         if channels == 0 || channels > 8 || rate == 0 {
@@ -262,11 +272,14 @@ fn play_audio(
 }
 
 fn play_video(
+    duration: Arc<AtomicU64>,
+    position: Arc<AtomicU64>,
     path: PathBuf,
     latest: Arc<Mutex<Option<Vec<u8>>>>,
     paused: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     looping: bool,
+    offset: u64,
     _keep: Option<Arc<tempfile::NamedTempFile>>,
 ) {
     let Ok(_com) = ComSession::start() else {
@@ -282,6 +295,14 @@ fn play_video(
         let Ok(format) = configure(&source, false) else {
             break;
         };
+        if let Ok(value) = unsafe {
+            source.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)
+        } {
+            if let Ok(ticks) = u64::try_from(&value) {
+                duration.store(ticks, Ordering::Relaxed);
+            }
+        }
+        position_reader(&source, offset);
         let Ok(size) = (unsafe { format.GetUINT64(&MF_MT_FRAME_SIZE) }) else {
             break;
         };
@@ -298,13 +319,13 @@ fn play_video(
             let Some((timestamp, bytes)) = sample else {
                 break;
             };
-            if bytes.is_empty() {
+            if bytes.is_empty() || timestamp < offset as i64 {
                 continue;
             }
             let first = *first_timestamp.get_or_insert(timestamp);
             let target = Duration::from_nanos(timestamp.saturating_sub(first).max(0) as u64 * 100);
             while !stopped.load(Ordering::Relaxed) {
-                if paused.load(Ordering::Relaxed) {
+                if received && paused.load(Ordering::Relaxed) {
                     let start = Instant::now();
                     while paused.load(Ordering::Relaxed) && !stopped.load(Ordering::Relaxed) {
                         std::thread::sleep(Duration::from_millis(20));
@@ -319,6 +340,7 @@ fn play_video(
             }
             if let Some(frame) = video_frame(&bytes, width, height, stride) {
                 received = true;
+                position.store(timestamp.max(0) as u64, Ordering::Relaxed);
                 *latest.lock().unwrap() = Some(frame);
             }
         }
@@ -329,6 +351,11 @@ fn play_video(
 }
 
 pub struct VideoPlayback {
+    source: MediaSource,
+    looping: bool,
+    audio: bool,
+    duration: Arc<AtomicU64>,
+    position: Arc<AtomicU64>,
     latest: Arc<Mutex<Option<Vec<u8>>>>,
     paused: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
@@ -366,9 +393,38 @@ pub fn retain(prefix: &str) {
 pub fn clear() {
     PLAYBACKS.with(|players| players.borrow_mut().clear());
 }
-pub fn restart(key: &str) {
+pub fn timeline(key: &str) -> (f32, f32) {
     PLAYBACKS.with(|players| {
-        players.borrow_mut().remove(key);
+        players.borrow().get(key).map_or((0., 0.), |player| {
+            (
+                player.position.load(Ordering::Relaxed) as f32 / 1e7,
+                player.duration.load(Ordering::Relaxed) as f32 / 1e7,
+            )
+        })
+    })
+}
+pub fn restart(key: &str) {
+    seek(key, 0.);
+}
+pub fn seek(key: &str, fraction: f32) {
+    if !fraction.is_finite() {
+        return;
+    }
+    PLAYBACKS.with(|players| {
+        let mut players = players.borrow_mut();
+        if let Some(player) = players.get_mut(key) {
+            let duration = player.duration.load(Ordering::Relaxed);
+            let offset = (duration as f64 * f64::from(fraction.clamp(0., 0.999))) as u64;
+            *player = VideoPlayback::start_at(
+                player.source.clone(),
+                player.looping,
+                player.audio,
+                offset,
+                player.paused.load(Ordering::Relaxed),
+                player.muted.load(Ordering::Relaxed),
+                duration,
+            );
+        }
     });
 }
 pub fn pause(key: &str, paused: bool) {
@@ -398,9 +454,24 @@ pub fn state(key: &str) -> (bool, bool) {
 
 impl VideoPlayback {
     pub fn start(source: MediaSource, looping: bool, audio: bool) -> Self {
+        Self::start_at(source, looping, audio, 0, false, false, 0)
+    }
+    fn start_at(
+        source: MediaSource,
+        looping: bool,
+        audio: bool,
+        offset: u64,
+        initial_pause: bool,
+        initial_mute: bool,
+        known_duration: u64,
+    ) -> Self {
+        let worker_source = source.clone();
+        let duration = Arc::new(AtomicU64::new(known_duration));
+        let position = Arc::new(AtomicU64::new(offset));
+        let (worker_duration, worker_position) = (duration.clone(), position.clone());
         let latest = Arc::new(Mutex::new(None));
-        let paused = Arc::new(AtomicBool::new(false));
-        let muted = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(initial_pause));
+        let muted = Arc::new(AtomicBool::new(initial_mute));
         let stopped = Arc::new(AtomicBool::new(false));
         let (frames, pause, mute, stop) = (
             latest.clone(),
@@ -409,7 +480,7 @@ impl VideoPlayback {
             stopped.clone(),
         );
         std::thread::spawn(move || {
-            let Some((path, keep)) = prepare_source(source) else {
+            let Some((path, keep)) = prepare_source(worker_source) else {
                 return;
             };
             if audio {
@@ -420,11 +491,28 @@ impl VideoPlayback {
                     stop.clone(),
                     keep.clone(),
                 );
-                std::thread::spawn(move || play_audio(path, pause, mute, stop, looping, keep));
+                std::thread::spawn(move || {
+                    play_audio(path, pause, mute, stop, looping, offset, keep)
+                });
             }
-            play_video(path, frames, pause, stop, looping, keep);
+            play_video(
+                worker_duration,
+                worker_position,
+                path,
+                frames,
+                pause,
+                stop,
+                looping,
+                offset,
+                keep,
+            );
         });
         Self {
+            source,
+            looping,
+            audio,
+            duration,
+            position,
             latest,
             paused,
             muted,
@@ -514,6 +602,30 @@ mod tests {
         let frame = frame.expect("Media Foundation returned no video frame");
         let center = (270 * 960 + 480) * 3;
         assert!(frame[center] > 150 && frame[center + 1] < 100 && frame[center + 2] < 100);
+
+        let source = MediaSource::File(video.clone());
+        let key = "seek-test";
+        let _ = super::frame(key, || Some(source), false, true);
+        for _ in 0..100 {
+            if timeline(key).1 > 0. {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!((timeline(key).1 - 1.).abs() < 0.1);
+        pause(key, true);
+        muted(key, true);
+        seek(key, 0.5);
+        for _ in 0..100 {
+            if super::frame(key, || None, false, true).is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(super::frame(key, || None, false, true).is_some());
+        assert!((0.5..=0.8).contains(&timeline(key).0));
+        assert_eq!(state(key), (true, true));
+        clear();
 
         let _com = ComSession::start().unwrap();
         let audio = reader(&video, true).unwrap();

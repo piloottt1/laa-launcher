@@ -1,6 +1,6 @@
 [package]
 name = "laa-launcher-native"
-version = "0.3.23"
+version = "0.3.24"
 edition = "2021"
 license = "GPL-3.0-only"
 build = "build.rs"
@@ -36,7 +36,7 @@ flate2 = "1"
 tar = "0.4"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 tempfile = "3"
 
 [build-dependencies]

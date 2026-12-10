@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(windows)]
 use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
@@ -229,7 +229,46 @@ pub fn valid_video(path: &Path) -> bool {
     output.is_ok_and(|result| result.status.success())
 }
 
+fn probe_duration(executable: &Path, source: &MediaSource) -> Option<u64> {
+    let mut command = Command::new(executable);
+    hidden(&mut command);
+    command.args(["-nostdin", "-i"]);
+    source.attach(&mut command);
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    source.feed(&mut child);
+    let output = child.wait_with_output().ok()?;
+    let log = String::from_utf8_lossy(&output.stderr);
+    let time = log.split_once("Duration: ")?.1.split_once(',')?.0;
+    let mut seconds = 0.;
+    for part in time.split(':') {
+        seconds = seconds * 60. + part.parse::<f64>().ok()?;
+    }
+    Some((seconds * 1000.) as u64)
+}
+
+fn playback_input(command: &mut Command, source: &MediaSource, offset: u64) {
+    command.args(["-nostdin", "-v", "error", "-re"]);
+    let offset_arg = format!("{:.3}", offset as f64 / 1000.);
+    if offset != 0 && matches!(source, MediaSource::File(_)) {
+        command.args(["-ss", &offset_arg]);
+    }
+    command.arg("-i");
+    source.attach(command);
+    if offset != 0 && matches!(source, MediaSource::Archive { .. }) {
+        command.args(["-ss", &offset_arg]);
+    }
+}
+
 pub struct VideoPlayback {
+    source: MediaSource,
+    looping: bool,
+    audio: bool,
+    position: Arc<AtomicU64>,
+    duration: Arc<AtomicU64>,
     latest: Arc<Mutex<Option<Vec<u8>>>>,
     paused: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
@@ -271,12 +310,40 @@ pub fn clear() {
     PLAYBACKS.with(|players| players.borrow_mut().clear());
 }
 
-pub fn restart(key: &str) {
+pub fn timeline(key: &str) -> (f32, f32) {
     PLAYBACKS.with(|players| {
-        players.borrow_mut().remove(key);
+        players.borrow().get(key).map_or((0., 0.), |player| {
+            (
+                player.position.load(Ordering::Relaxed) as f32 / 1000.,
+                player.duration.load(Ordering::Relaxed) as f32 / 1000.,
+            )
+        })
+    })
+}
+pub fn restart(key: &str) {
+    seek(key, 0.);
+}
+pub fn seek(key: &str, fraction: f32) {
+    if !fraction.is_finite() {
+        return;
+    }
+    PLAYBACKS.with(|players| {
+        let mut players = players.borrow_mut();
+        if let Some(player) = players.get_mut(key) {
+            let duration = player.duration.load(Ordering::Relaxed);
+            let offset = (duration as f64 * f64::from(fraction.clamp(0., 0.999))) as u64;
+            *player = VideoPlayback::start_at(
+                player.source.clone(),
+                player.looping,
+                player.audio,
+                offset,
+                player.paused.load(Ordering::Relaxed),
+                player.muted.load(Ordering::Relaxed),
+                duration,
+            );
+        }
     });
 }
-
 pub fn pause(key: &str, paused: bool) {
     PLAYBACKS.with(|players| {
         if let Some(player) = players.borrow().get(key) {
@@ -306,9 +373,25 @@ pub fn state(key: &str) -> (bool, bool) {
 
 impl VideoPlayback {
     pub fn start(source: MediaSource, looping: bool, audio: bool) -> Self {
+        Self::start_at(source, looping, audio, 0, false, false, 0)
+    }
+
+    fn start_at(
+        source: MediaSource,
+        looping: bool,
+        audio: bool,
+        offset: u64,
+        initial_pause: bool,
+        initial_mute: bool,
+        known_duration: u64,
+    ) -> Self {
+        let position = Arc::new(AtomicU64::new(offset));
+        let duration = Arc::new(AtomicU64::new(known_duration));
+        let (worker_position, worker_duration) = (position.clone(), duration.clone());
+        let worker_source = source.clone();
         let latest = Arc::new(Mutex::new(None));
-        let paused = Arc::new(AtomicBool::new(false));
-        let muted = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(initial_pause));
+        let muted = Arc::new(AtomicBool::new(initial_mute));
         let stopped = Arc::new(AtomicBool::new(false));
         let children: Arc<Mutex<Vec<Arc<Mutex<Child>>>>> = Arc::new(Mutex::new(Vec::new()));
         let (frames, pause, stop) = (latest.clone(), paused.clone(), stopped.clone());
@@ -332,8 +415,7 @@ impl VideoPlayback {
                 while !stop.load(Ordering::Relaxed) {
                     let mut process = Command::new(&executable);
                     hidden(&mut process);
-                    process.args(["-nostdin", "-v", "error", "-re", "-i"]);
-                    source.attach(&mut process);
+                    playback_input(&mut process, &source, offset);
                     let Ok(mut child) = process
                         .args(["-vn", "-ac", "2", "-ar", "44100", "-f", "f32le", "pipe:1"])
                         .stdout(Stdio::piped())
@@ -391,11 +473,16 @@ impl VideoPlayback {
             let Ok(executable) = ensure_ffmpeg() else {
                 return;
             };
+            let source = worker_source;
+            if audio && known_duration == 0 {
+                if let Some(duration) = probe_duration(&executable, &source) {
+                    worker_duration.store(duration, Ordering::Relaxed);
+                }
+            }
             while !stop.load(Ordering::Relaxed) {
                 let mut process = Command::new(&executable);
                 hidden(&mut process);
-                process.args(["-nostdin", "-v", "error", "-re", "-i"]);
-                source.attach(&mut process);
+                playback_input(&mut process, &source, offset);
                 let Ok(mut child) = process.args([
                         "-an", "-vf", "fps=24,scale=960:540:force_original_aspect_ratio=decrease,pad=960:540:(ow-iw)/2:(oh-ih)/2",
                         "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
@@ -408,9 +495,10 @@ impl VideoPlayback {
                 let child = Arc::new(Mutex::new(child));
                 video_children.lock().unwrap().push(child.clone());
                 let mut frame = vec![0; FRAME_BYTES];
+                let mut frame_index = 0;
                 let mut received = false;
                 while !stop.load(Ordering::Relaxed) {
-                    if pause.load(Ordering::Relaxed) {
+                    if received && pause.load(Ordering::Relaxed) {
                         std::thread::sleep(std::time::Duration::from_millis(30));
                         continue;
                     }
@@ -418,6 +506,8 @@ impl VideoPlayback {
                         break;
                     }
                     received = true;
+                    worker_position.store(offset + frame_index * 1000 / 24, Ordering::Relaxed);
+                    frame_index += 1;
                     *frames.lock().unwrap() = Some(frame.clone());
                 }
                 let _ = child.lock().unwrap().kill();
@@ -432,6 +522,11 @@ impl VideoPlayback {
             }
         });
         Self {
+            source,
+            looping,
+            audio,
+            position,
+            duration,
             latest,
             paused,
             muted,
@@ -499,6 +594,31 @@ mod tests {
         .unwrap();
         std::io::copy(&mut std::fs::File::open(&video).unwrap(), &mut zip).unwrap();
         zip.finish().unwrap();
+        let source = MediaSource::File(video);
+        assert_eq!(probe_duration(&ffmpeg(), &source), Some(1000));
+        let key = "seek-test";
+        let _ = frame(key, || Some(source), false, true);
+        for _ in 0..100 {
+            if timeline(key).1 > 0. {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(timeline(key).1, 1.);
+        pause(key, true);
+        muted(key, true);
+        seek(key, 0.5);
+        for _ in 0..100 {
+            if frame(key, || None, false, true).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(frame(key, || None, false, true).is_some());
+        assert_eq!(timeline(key).0, 0.5);
+        assert_eq!(state(key), (true, true));
+        clear();
+
         let decoder = VideoPlayback::start(
             MediaSource::Archive {
                 path: packed,
