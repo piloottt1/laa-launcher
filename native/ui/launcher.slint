@@ -363,14 +363,19 @@ export component AppWindow inherits Window {
         x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #000000b0;
         TouchArea { width: parent.width; height: parent.height; }
         activity-card := Rectangle {
-            property <length> action-y: activity-message-view.y + activity-message-view.height + 14px * root.k;
+            property <length> content-gap: 14px * root.k;
+            // Text bounds include font spacing above and below the visible letters.
+            property <length> text-bottom-padding: content-gap + 6px * root.k;
+            property <length> progress-height: 7px * root.k;
+            property <length> action-y: activity-message-view.y + activity-message-view.height + content-gap;
+            property <length> note-y: action-y + (activity-has-progress ? progress-height + content-gap : 0px);
             x: (parent.width - (activity-error ? 380px : 370px) * root.k) / 2;
             y: (parent.height - self.height) / 2;
             width: (activity-error ? 380px : 370px) * root.k;
-            height: activity-error ? action-y + 52px * root.k
-                : activity-note ? action-y + (activity-has-progress ? 51px : 37px) * root.k
-                : activity-has-progress ? action-y + 21px * root.k
-                : activity-message-view.y + activity-message-view.height + 14px * root.k;
+            height: activity-error ? action-y + (38px + 18px) * root.k
+                : activity-note ? note-y + activity-note-view.height + text-bottom-padding
+                : activity-has-progress ? action-y + progress-height + 22px * root.k
+                : activity-message-view.y + activity-message-view.height + text-bottom-padding;
             border-radius: 16px * root.k; border-width: 1px * root.k; border-color: root.accent-soft-color;
             background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
             drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #000000a0;
@@ -383,15 +388,15 @@ export component AppWindow inherits Window {
             activity-title-view := Text { x: 20px * root.k; y: 55px * root.k; width: parent.width - 40px * root.k;
                 text: activity-title; color: white; font-family: "Unbounded"; font-size: 15px * root.k; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top;
             }
-            activity-message-view := Text { x: 24px * root.k; y: activity-title-view.y + activity-title-view.height + 14px * root.k; width: parent.width - 48px * root.k;
+            activity-message-view := Text { x: 24px * root.k; y: activity-title-view.y + activity-title-view.height + activity-card.content-gap; width: parent.width - 48px * root.k;
                 text: activity-message; color: root.accent-is-default ? #d7f1d7 : white; font-size: 12px * root.k; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top;
             }
-            if activity-has-progress: Rectangle { x: 30px * root.k; y: activity-card.action-y; width: parent.width - 60px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: #4d5550;
+            if activity-has-progress && !activity-error: Rectangle { x: 30px * root.k; y: activity-card.action-y; width: parent.width - 60px * root.k; height: activity-card.progress-height; border-radius: 4px * root.k; background: #4d5550;
                 Rectangle { x: 0px; y: 0px; width: parent.width * Math.max(0, Math.min(1, root.activity-progress)); height: parent.height; border-radius: 4px * root.k; background: root.accent-soft-color;
                     animate width { duration: 100ms; }
                 }
             }
-            if activity-note: Text { x: 20px * root.k; y: activity-card.action-y + (activity-has-progress ? 19px : 5px) * root.k; width: parent.width - 40px * root.k; text: tr.data-preserved; color: root.accent-soft-color; font-size: 11px * root.k; horizontal-alignment: center; }
+            activity-note-view := Text { visible: activity-note && !activity-error; x: 20px * root.k; y: activity-card.note-y; width: parent.width - 40px * root.k; text: tr.data-preserved; color: root.accent-soft-color; font-size: 11px * root.k; horizontal-alignment: center; wrap: word-wrap; }
             if activity-error: DarkButton { zoom: root.k; x: (parent.width - 116px * root.k) / 2; y: activity-card.action-y; width: 116px * root.k; height: 38px * root.k;
                 idle-color: root.accent-soft-color; hover-color: root.accent-soft-color.brighter(10%); text-color: #19241e; label: tr.close; clicked => { root.dismiss-activity(); }
             }
