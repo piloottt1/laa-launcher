@@ -3,11 +3,29 @@ name: Native launcher
 on:
   push:
     paths:
-      - 'native/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'src/**'
+      - 'pack-editor/**'
+      - 'shared/**'
+      - 'ui/**'
+      - 'config/**'
+      - 'scripts/**'
+      - 'third-party/**'
       - '.github/workflows/native.yml'
   pull_request:
     paths:
-      - 'native/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'src/**'
+      - 'pack-editor/**'
+      - 'shared/**'
+      - 'ui/**'
+      - 'config/**'
+      - 'scripts/**'
+      - 'third-party/**'
       - '.github/workflows/native.yml'
 
 jobs:
@@ -25,6 +43,6 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
       - name: Test
-        run: cargo +stable test --manifest-path native/Cargo.toml --locked
+        run: cargo +stable test --workspace --locked
       - name: Build
-        run: cargo +stable build --release --manifest-path native/Cargo.toml --locked
+        run: cargo +stable build --release --workspace --locked

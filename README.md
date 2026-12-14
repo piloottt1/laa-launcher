@@ -23,8 +23,8 @@
 
 | Путь | Содержимое |
 | --- | --- |
-| [`native/`](native/) | Актуальный лаунчер, редактор сборок и помощник обновления на Rust и Slint. |
-| [`native/docs/pack-format-v3.md`](native/docs/pack-format-v3.md) | Формат каталога, профиля оформления и обновлений сборок. |
+| [`src/`](src/) и [`pack-editor/`](pack-editor/) | Лаунчер, помощник обновления и редактор сборок. |
+| [`docs/pack-format-v3.md`](docs/pack-format-v3.md) | Формат каталога, профиля оформления и обновлений сборок. |
 | [`old/`](old/) | Предыдущий веб-лаунчер на Electron и React. |
 
 Каталог сборок, переводы и файлы для скачивания находятся в отдельном репозитории [laa-packs](https://github.com/piloottt1/laa-packs). Код PineconeMC поддерживается в [laa-pinecone](https://github.com/piloottt1/laa-pinecone).
@@ -34,18 +34,18 @@
 Установи стабильный Rust и запусти из корня репозитория:
 
 ```sh
-cargo test --workspace --manifest-path native/Cargo.toml --locked
-cargo build --workspace --manifest-path native/Cargo.toml --locked
+cargo test --workspace --locked
+cargo build --workspace --locked
 ```
 
-Для портативного архива нужен [релизный PineconeMC нашего форка](https://github.com/piloottt1/laa-pinecone/actions/workflows/build.yml) в `vendor/pinecone`. Проверь, что справка PineconeMC `--help` содержит `--laa-login`, `--profile-id` и `--quiet-launch`: обычный PineconeMC не поддерживает прямой вход Ely.by из LAA Launcher. В Windows видео воспроизводится через Media Foundation. FFmpeg в архив не входит: редактор сборок скачивает его при первом запуске для импорта видео.
+Для портативного архива нужен [релизный PineconeMC нашего форка](https://github.com/piloottt1/laa-pinecone/actions/workflows/build.yml) в папке `pinecone` внутри каталога зависимостей. Проверь, что справка PineconeMC `--help` содержит `--laa-login`, `--profile-id` и `--quiet-launch`: обычный PineconeMC не поддерживает прямой вход Ely.by из LAA Launcher. В Windows видео воспроизводится через Media Foundation. FFmpeg в архив не входит: редактор сборок скачивает его при первом запуске для импорта видео.
 
 ```sh
-python native/scripts/package.py --vendor-root vendor --output release
+python scripts/package.py --vendor-root C:/path/to/dependencies --output release
 ```
 
-Java и игровые данные в исходники и архив лаунчера не входят. Java скачивается при первом запуске в `bin/java`, а сборки и настройки хранятся в `data`. Подробности о сборке, каталоге и редакторе — в [документации нативной версии](native/README.md).
+Java и игровые данные в исходники и архив лаунчера не входят. Java скачивается при первом запуске в `bin/java`, а сборки и настройки хранятся в `data`. Подробности о сборке, каталоге и редакторе — в [документации формата сборок](docs/pack-format-v3.md).
 
 ## Лицензия
 
-Исходники LAA Launcher распространяются по [GPL-3.0-only](LICENSE). У встроенных шрифтов есть собственные лицензии в [`native/third-party/fonts/`](native/third-party/fonts/). Сведения о FFmpeg находятся в [`native/third-party/ffmpeg.txt`](native/third-party/ffmpeg.txt). Minecraft, GT New Horizons, Java и PineconeMC распространяются отдельно на условиях своих правообладателей.
+Исходники LAA Launcher распространяются по [GPL-3.0-only](LICENSE). У встроенных шрифтов есть собственные лицензии в [`third-party/fonts/`](third-party/fonts/). Сведения о FFmpeg находятся в [`third-party/ffmpeg.txt`](third-party/ffmpeg.txt). Minecraft, GT New Horizons, Java и PineconeMC распространяются отдельно на условиях своих правообладателей.

@@ -41,7 +41,7 @@ pub fn data_dir() -> Option<PathBuf> {
     } else if parent.ends_with("debug") || parent.ends_with("release") {
         let target = parent.parent()?;
         if target.ends_with("target") {
-            target.parent()?.parent()?
+            target.parent()?
         } else {
             parent
         }
