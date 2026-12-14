@@ -93,7 +93,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y extra-cmake-modules scdoc ninja-build pkg-config libarchive-dev libcmark-dev libqrencode-dev libtomlplusplus-dev zlib1g-dev gamemode-dev libxcb-cursor-dev libx11-xcb-dev xinput libxcursor-dev libxkbcommon-x11-dev libx11-dev libfontconfig1-dev libasound2-dev
+          sudo apt-get install -y extra-cmake-modules scdoc ninja-build pkg-config cmark libarchive-dev libcmark-dev libqrencode-dev libtomlplusplus-dev zlib1g-dev gamemode-dev libvulkan-dev libxcb-cursor-dev libx11-xcb-dev xinput libxcursor-dev libxkbcommon-x11-dev libx11-dev libfontconfig1-dev libasound2-dev
       - name: Set macOS toolchain
         if: runner.os == 'macOS'
         run: |

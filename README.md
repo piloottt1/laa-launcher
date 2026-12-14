@@ -27,6 +27,15 @@
 
 Готовый архив проверен на Windows x64. Исходники для Linux и macOS проверяются в CI.
 
+### Видео на Linux и macOS
+
+Для воспроизведения видео в карточках сборок и импорта видео в редактор нужен FFmpeg. Для запуска Minecraft и просмотра карточек из SVG он не требуется. Linux и macOS ищут `ffmpeg` в `PATH`.
+
+- Ubuntu и Debian — `sudo apt install ffmpeg`
+- macOS с Homebrew — `brew install ffmpeg`
+
+Если FFmpeg установлен в другой папке, укажи полный путь к нему в переменной окружения `LAA_FFMPEG`.
+
 ## Репозиторий
 
 Интерфейс написан на Rust и Slint. Игру запускает форк PineconeMC. Отдельный Pack Editor позволяет менять оформление сборок и настраивать сплеши.
