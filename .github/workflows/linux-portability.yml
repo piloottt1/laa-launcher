@@ -1,0 +1,65 @@
+name: Linux portability
+
+on:
+  workflow_dispatch:
+    inputs:
+      build-run:
+        description: Native launcher run with a Linux x64 artifact
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:13
+            install: >-
+              apt-get update && apt-get install -y
+              unzip xauth xvfb xdotool libgl1 libfontconfig1 libasound2t64
+              libx11-xcb1 libxkbcommon-x11-0 libxcursor1 libxi6 libxcb-cursor0
+          - image: fedora:43
+            install: >-
+              dnf install -y unzip xorg-x11-xauth xorg-x11-server-Xvfb xdotool
+              mesa-libGL fontconfig alsa-lib libX11 libxkbcommon-x11 libXcursor libXi xcb-util-cursor
+          - image: archlinux:base
+            install: >-
+              pacman -Syu --noconfirm unzip xorg-xauth xorg-server-xvfb xdotool
+              libglvnd mesa fontconfig alsa-lib libx11 libxkbcommon-x11 libxcursor libxi xcb-util-cursor
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build-run }}
+          name: LAA-Launcher-linux-x64
+          path: archive
+      - name: Start the packaged launcher and backend
+        env:
+          IMAGE: ${{ matrix.image }}
+          INSTALL_DEPS: ${{ matrix.install }}
+        run: |
+          docker run --rm -i --mount "type=bind,src=$PWD/archive,dst=/archive,readonly" \
+            -e INSTALL_DEPS "$IMAGE" bash -se <<'CONTAINER'
+          bash -ec "$INSTALL_DEPS"
+          install -d -o nobody /tmp/laa-smoke
+          runuser -u nobody -- bash -se <<'SMOKE'
+          export HOME=/tmp/laa-smoke
+          cd "$HOME"
+          unzip -q /archive/LAA-Launcher-*-linux-x64.zip
+          bin/ffmpeg/ffmpeg -version
+          QT_QPA_PLATFORM=offscreen bin/pinecone/bin/elyprismlauncher --help > "$HOME/pinecone-help"
+          for option in --laa-login --profile-id --quiet-launch; do grep -Fq -- "$option" "$HOME/pinecone-help"; done
+          xvfb-run -a bash -se <<'DISPLAY'
+          ./laa-launcher > "$HOME/launcher.log" 2>&1 &
+          launcher=$!
+          trap 'kill "$launcher" 2>/dev/null || true; cat "$HOME/launcher.log"' EXIT
+          timeout 25s xdotool search --sync --onlyvisible --pid "$launcher" 'LAA Launcher'
+          DISPLAY
+          SMOKE
+          CONTAINER

@@ -27,6 +27,8 @@
 
 Готовый архив проверен на Windows x64. Исходники для Linux и macOS проверяются в CI.
 
+Для Linux используется один портативный ZIP x64. Он рассчитан на glibc 2.39 и новее. Проверки запуска на Debian, Fedora и Arch находятся в [Linux portability](https://github.com/piloottt1/laa-launcher/actions/workflows/linux-portability.yml).
+
 В архивы Linux и macOS входит FFmpeg для видео в карточках и импорта видео в редактор. Windows воспроизводит видео через Media Foundation. Там редактор скачивает FFmpeg отдельно.
 
 ## Репозиторий
