@@ -4,3 +4,8 @@ downloads the GPLv3 static build from https://www.gyan.dev/ffmpeg/builds/ . Sour
 build information and FFmpeg licensing details are available at
 https://ffmpeg.org/download.html and https://ffmpeg.org/legal.html .
 The GPLv3 license text is included as LICENSE in the launcher archive.
+
+The Linux and macOS portable launchers bundle the FFmpeg 9.1 static binaries
+from https://ffmpeg.martin-riedl.de/ . The build script and dependency sources
+are listed at https://git.martin-riedl.de/ffmpeg/build-script .
+The FFmpeg 9.1 source is at https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz .

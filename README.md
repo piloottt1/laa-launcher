@@ -27,14 +27,7 @@
 
 Готовый архив проверен на Windows x64. Исходники для Linux и macOS проверяются в CI.
 
-### Видео на Linux и macOS
-
-Для воспроизведения видео в карточках сборок и импорта видео в редактор нужен FFmpeg. Для запуска Minecraft и просмотра карточек из SVG он не требуется. Linux и macOS ищут `ffmpeg` в `PATH`.
-
-- Ubuntu и Debian — `sudo apt install ffmpeg`
-- macOS с Homebrew — `brew install ffmpeg`
-
-Если FFmpeg установлен в другой папке, укажи полный путь к нему в переменной окружения `LAA_FFMPEG`.
+В архивы Linux и macOS входит FFmpeg для видео в карточках и импорта видео в редактор. Windows воспроизводит видео через Media Foundation. Там редактор скачивает FFmpeg отдельно.
 
 ## Репозиторий
 
@@ -57,7 +50,7 @@ cargo test --workspace --locked
 cargo build --workspace --locked
 ```
 
-Для портативного архива нужен [релизный PineconeMC нашего форка](https://github.com/piloottt1/laa-pinecone/actions/workflows/build.yml) в папке `pinecone` внутри каталога зависимостей. Проверь, что справка PineconeMC `--help` содержит `--laa-login`, `--profile-id` и `--quiet-launch`: обычный PineconeMC не поддерживает прямой вход Ely.by из LAA Launcher. В Windows видео воспроизводится через Media Foundation. FFmpeg в архив не входит: редактор сборок скачивает его при первом запуске для импорта видео.
+Для портативного архива нужен [релизный PineconeMC нашего форка](https://github.com/piloottt1/laa-pinecone/actions/workflows/build.yml) в папке `pinecone` внутри каталога зависимостей. Проверь, что справка PineconeMC `--help` содержит `--laa-login`, `--profile-id` и `--quiet-launch`. Для сборки под Linux или macOS каталог зависимостей также должен содержать исполняемый файл `ffmpeg/ffmpeg`.
 
 ```sh
 python scripts/package.py --vendor-root C:/path/to/dependencies --output release

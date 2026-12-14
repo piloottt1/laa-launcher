@@ -44,6 +44,11 @@ def main():
         (ROOT / "third-party" / "fonts", "licenses/fonts"),
         (vendor / "pinecone", "bin/pinecone"),
     ]
+    if PLATFORM != "windows":
+        ffmpeg = vendor / "ffmpeg" / "ffmpeg"
+        if not ffmpeg.is_file() or not os.access(ffmpeg, os.X_OK):
+            parser.error("vendor-root must contain an executable ffmpeg/ffmpeg on Linux and macOS")
+        sources.append((ffmpeg, "bin/ffmpeg"))
     for source, prefix in sources:
         if source.is_file():
             files.append((source, f"{prefix}/{source.name}" if prefix else source.name))
