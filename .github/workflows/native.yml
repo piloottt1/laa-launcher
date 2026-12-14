@@ -2,6 +2,7 @@ name: Native launcher
 
 on:
   push:
+    branches: [main]
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -39,7 +40,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Linux window libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libx11-xcb-dev xinput libxcursor-dev libxkbcommon-x11-dev libx11-dev
+        run: sudo apt-get update && sudo apt-get install -y libx11-xcb-dev xinput libxcursor-dev libxkbcommon-x11-dev libx11-dev libfontconfig1-dev libasound2-dev
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
       - name: Test
