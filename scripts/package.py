@@ -55,7 +55,7 @@ def main():
         else:
             for file in source.rglob("*"):
                 if file.is_symlink():
-                    if PLATFORM != "macos" or source != vendor / "pinecone":
+                    if PLATFORM == "windows" or source != vendor / "pinecone":
                         parser.error(f"symlink in package: {file}")
                     if Path(os.readlink(file)).is_absolute() or not file.resolve(strict=True).is_relative_to(source):
                         parser.error(f"symlink leaves Pinecone bundle: {file}")
@@ -65,7 +65,7 @@ def main():
         zipped.writestr("bin/java/", b"")
         for source, target in files:
             if source.is_symlink():
-                # macOS frameworks use relative links to their versioned libraries and assets.
+                # Pinecone's portable layout uses relative links for bundled libraries.
                 entry = zipfile.ZipInfo(target)
                 entry.create_system = 3
                 entry.external_attr = (stat.S_IFLNK | 0o777) << 16
