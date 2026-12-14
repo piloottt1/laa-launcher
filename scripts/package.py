@@ -48,7 +48,13 @@ def main():
         ffmpeg = vendor / "ffmpeg" / "ffmpeg"
         if not ffmpeg.is_file() or not os.access(ffmpeg, os.X_OK):
             parser.error("vendor-root must contain an executable ffmpeg/ffmpeg on Linux and macOS")
+        source = ffmpeg.parent / "source"
+        if not all((source / name).is_file() for name in (
+            "ffmpeg-9.1.tar.xz", "x264.tar.gz", "COPYING.GPLv3", "build-ffmpeg.sh"
+        )):
+            parser.error("FFmpeg package must include its sources, license, and build script")
         sources.append((ffmpeg, "bin/ffmpeg"))
+        sources.append((source, "licenses/ffmpeg-source"))
     for source, prefix in sources:
         if source.is_file():
             files.append((source, f"{prefix}/{source.name}" if prefix else source.name))

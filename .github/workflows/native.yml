@@ -58,18 +58,12 @@ jobs:
           - os: ubuntu-24.04
             platform: linux-x64
             preset: linux
-            ffmpeg-build: linux/amd64/1795205506_9.1
-            ffmpeg-sha256: 707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e
           - os: macos-15
             platform: macos-arm64
             preset: macos
-            ffmpeg-build: macos/arm64/1795207104_9.1
-            ffmpeg-sha256: 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1
           - os: macos-15-intel
             platform: macos-x64
             preset: macos
-            ffmpeg-build: macos/amd64/1795212433_9.1
-            ffmpeg-sha256: 35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e
     runs-on: ${{ matrix.os }}
     env:
       BUILD_PLATFORM: official
@@ -99,11 +93,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y extra-cmake-modules scdoc ninja-build pkg-config cmark libarchive-dev libcmark-dev libqrencode-dev libtomlplusplus-dev zlib1g-dev gamemode-dev libvulkan-dev libxcb-cursor-dev libx11-xcb-dev xinput libxcursor-dev libxkbcommon-x11-dev libx11-dev libfontconfig1-dev libasound2-dev
+          sudo apt-get install -y extra-cmake-modules scdoc ninja-build pkg-config locales cmark libarchive-dev libcmark-dev libqrencode-dev libtomlplusplus-dev zlib1g-dev gamemode-dev libvulkan-dev libxcb-cursor-dev libx11-xcb-dev xinput libxcursor-dev libxkbcommon-x11-dev libx11-dev libfontconfig1-dev libasound2-dev
       - name: Set macOS toolchain
         if: runner.os == 'macOS'
         run: |
-          brew install ninja
+          brew install ninja pkgconf
           echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
       - name: Build the PineconeMC backend
         working-directory: pinecone-source
@@ -122,9 +116,9 @@ jobs:
           backend="$RUNNER_TEMP/vendor/pinecone"
           gh release download --repo VHSgunzo/sharun --pattern sharun-x86_64-aio --output "$RUNNER_TEMP/sharun"
           chmod +x "$RUNNER_TEMP/sharun"
-          "$RUNNER_TEMP/sharun" lib4bin --hard-links --with-hooks --dst-dir "$backend" "$backend"/bin/* "$QT_PLUGIN_PATH"/*/*.so
+          LD_LIBRARY_PATH="$QT_ROOT_DIR/lib" "$RUNNER_TEMP/sharun" lib4bin --hard-links --with-hooks --dst-dir "$backend" "$backend"/bin/* "$QT_PLUGIN_PATH"/*/*.so
           printf '%s\n' PINECONEMC_DISABLE_GLVULKAN=1 > "$backend/.env"
-          help=$("$backend/bin/elyprismlauncher" --help)
+          help=$(env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH "$backend/bin/elyprismlauncher" --help)
           for option in --laa-login --profile-id --quiet-launch; do grep -Fq -- "$option" <<< "$help"; done
       - name: Bundle macOS libraries
         if: runner.os == 'macOS'
@@ -134,22 +128,13 @@ jobs:
           macdeployqt "$backend"
           codesign --force --deep --sign - "$backend"
           codesign --verify --deep --strict "$backend"
-      - name: Bundle and verify FFmpeg
-        env:
-          FFMPEG_BUILD: ${{ matrix.ffmpeg-build }}
-          FFMPEG_SHA256: ${{ matrix.ffmpeg-sha256 }}
+      - name: Build and verify FFmpeg
         run: |
-          archive="$RUNNER_TEMP/ffmpeg.zip"
+          bash scripts/build-ffmpeg.sh "$RUNNER_TEMP/vendor/ffmpeg"
           ffmpeg="$RUNNER_TEMP/vendor/ffmpeg/ffmpeg"
-          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
-            "https://ffmpeg.martin-riedl.de/download/$FFMPEG_BUILD/ffmpeg.zip" -o "$archive"
-          printf '%s  %s\n' "$FFMPEG_SHA256" "$archive" | shasum -a 256 -c -
-          mkdir -p "$(dirname "$ffmpeg")"
-          unzip -p "$archive" ffmpeg > "$ffmpeg"
-          chmod +x "$ffmpeg"
           "$ffmpeg" -v error -f lavfi -i testsrc2=size=64x64:rate=8 \
             -f lavfi -i sine=frequency=440 -t 1 -c:v libx264 -c:a aac "$RUNNER_TEMP/ffmpeg-check.mp4"
-          "$ffmpeg" -v error -i "$RUNNER_TEMP/ffmpeg-check.mp4" -f null -
+          "$ffmpeg" -v error -i "$RUNNER_TEMP/ffmpeg-check.mp4" -c:a pcm_f32le -f null -
       - name: Package LAA Launcher
         run: |
           rustup toolchain install stable --profile minimal

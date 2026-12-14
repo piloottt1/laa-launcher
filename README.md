@@ -6,7 +6,7 @@
 
 ## Как начать играть
 
-1. Скачай архив **LAA Launcher для Windows x64** из [релизов LAA Packs](https://github.com/piloottt1/laa-packs/releases), распакуй его в отдельную папку и запусти `laa-launcher.exe`.
+1. Скачай архив для своей системы из [релизов LAA Packs](https://github.com/piloottt1/laa-packs/releases) и распакуй его в отдельную папку. На Windows открой `laa-launcher.exe`. На Linux и macOS запусти `./laa-launcher` из распакованной папки.
 2. В «Настройках» выбери **«По нику»** или **Ely.by**. Если уже играл на сервере с входом по нику, используй прежний ник. Для Ely.by подтверди вход в браузере.
 3. Выбери сборку и нажми **«Установить и играть»**. При первом запуске игра может открываться дольше: лаунчер скачивает сборку, Java и библиотеки.
 
@@ -25,9 +25,7 @@
 
 Сборки, настройки и игровые данные хранятся в папке `data` рядом с лаунчером. Если переносишь лаунчер на другой диск, перенеси всю папку.
 
-Готовый архив проверен на Windows x64. Исходники для Linux и macOS проверяются в CI.
-
-Для Linux используется один портативный ZIP x64. Он рассчитан на glibc 2.39 и новее. Проверки запуска на Debian, Fedora и Arch находятся в [Linux portability](https://github.com/piloottt1/laa-launcher/actions/workflows/linux-portability.yml).
+Для Linux используется один портативный ZIP x64 с glibc 2.39 или новее. Проверки запуска на Debian, Fedora и Arch находятся в [Linux portability](https://github.com/piloottt1/laa-launcher/actions/workflows/linux-portability.yml). Для macOS 14 и новее есть отдельные ZIP для Apple Silicon и Intel.
 
 В архивы Linux и macOS входит FFmpeg для видео в карточках и импорта видео в редактор. Windows воспроизводит видео через Media Foundation. Там редактор скачивает FFmpeg отдельно.
 
@@ -54,7 +52,7 @@ cargo test --workspace --locked
 cargo build --workspace --locked
 ```
 
-Для портативного архива нужен [релизный PineconeMC нашего форка](https://github.com/piloottt1/laa-pinecone/actions/workflows/build.yml) в папке `pinecone` внутри каталога зависимостей. Проверь, что справка PineconeMC `--help` содержит `--laa-login`, `--profile-id` и `--quiet-launch`. Для сборки под Linux или macOS каталог зависимостей также должен содержать исполняемый файл `ffmpeg/ffmpeg`.
+Для портативного архива нужен [релизный PineconeMC нашего форка](https://github.com/piloottt1/laa-pinecone/actions/workflows/build.yml) в папке `pinecone` внутри каталога зависимостей. Проверь, что справка PineconeMC `--help` содержит `--laa-login`, `--profile-id` и `--quiet-launch`. Для Linux и macOS собери FFmpeg командой `bash scripts/build-ffmpeg.sh /path/to/dependencies/ffmpeg`.
 
 ```sh
 python scripts/package.py --vendor-root C:/path/to/dependencies --output release

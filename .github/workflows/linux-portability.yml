@@ -22,7 +22,7 @@ jobs:
           - image: debian:13
             install: >-
               apt-get update && apt-get install -y
-              unzip xauth xvfb xdotool libgl1 libfontconfig1 libasound2t64
+              ca-certificates unzip xauth xvfb xdotool libgl1 libfontconfig1 libasound2t64
               libx11-xcb1 libxkbcommon-x11-0 libxcursor1 libxi6 libxcb-cursor0
           - image: fedora:43
             install: >-
@@ -48,18 +48,27 @@ jobs:
             -e INSTALL_DEPS "$IMAGE" bash -se <<'CONTAINER'
           bash -ec "$INSTALL_DEPS"
           install -d -o nobody /tmp/laa-smoke
+          install -d -m 1777 /tmp/.X11-unix
           runuser -u nobody -- bash -se <<'SMOKE'
-          export HOME=/tmp/laa-smoke
+          export HOME=/tmp/laa-smoke LANG=C.UTF-8
           cd "$HOME"
           unzip -q /archive/LAA-Launcher-*-linux-x64.zip
-          bin/ffmpeg/ffmpeg -version
+          bin/ffmpeg/ffmpeg -v error -f lavfi -i testsrc2=size=64x64:rate=8 \
+            -f lavfi -i sine=frequency=440 -t 1 -c:v libx264 -c:a aac "$HOME/video.mp4"
+          bin/ffmpeg/ffmpeg -v error -i "$HOME/video.mp4" -c:a pcm_f32le -f null -
           QT_QPA_PLATFORM=offscreen bin/pinecone/bin/elyprismlauncher --help > "$HOME/pinecone-help"
           for option in --laa-login --profile-id --quiet-launch; do grep -Fq -- "$option" "$HOME/pinecone-help"; done
-          xvfb-run -a bash -se <<'DISPLAY'
+          export DISPLAY=:99
+          Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp &
+          display=$!
+          trap 'kill "$display" 2>/dev/null || true' EXIT
+          for attempt in {1..50}; do
+            test -S /tmp/.X11-unix/X99 && break
+            sleep 0.1
+          done
           ./laa-launcher > "$HOME/launcher.log" 2>&1 &
           launcher=$!
-          trap 'kill "$launcher" 2>/dev/null || true; cat "$HOME/launcher.log"' EXIT
-          timeout 25s xdotool search --sync --onlyvisible --pid "$launcher" 'LAA Launcher'
-          DISPLAY
+          trap 'kill "$launcher" "$display" 2>/dev/null || true; cat "$HOME/launcher.log"' EXIT
+          timeout 25s xdotool search --sync --all --onlyvisible --pid "$launcher" --name 'LAA Launcher'
           SMOKE
           CONTAINER
