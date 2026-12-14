@@ -1,0 +1,424 @@
+import { VideoControls } from "video-controls.slint";
+import "assets/Manrope.ttf";
+import "assets/Unbounded.ttf";
+
+export struct PackView { id: string, name: string, version: string, installed-version: string, installed: bool }
+export struct CardLayer { picture: image, x: float, y: float, w: float, h: float, opacity: float, video-key: string, player: bool, paused: bool, muted: bool, position: float, duration: float }
+export struct AccentPreset { hex: string, color: color }
+export struct Texts {
+    packs: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
+    not-installed: string, nickname: string, nickname-placeholder: string,
+    nickname-hint: string, memory: string, account: string, offline: string,
+    ely-login: string, ely-switch: string, ely-connected: string, pinecone-settings: string, accent-color-label: string, accent-hint: string, accent-invalid: string, accent-override: string, apply-color: string, cancel: string, pack-editor: string, no-ely-account: string,
+    language: string, ready: string, checking: string, preparing: string,
+    launching: string, started: string, stop-game: string, stopping-game: string, nickname-error: string,
+    catalog-error: string, update-error: string, ely-opened: string,
+    close: string, data-preserved: string, login-title: string, login-instruction: string,
+    login-open-browser: string, login-copy-code: string, login-code-copied: string, login-cancel: string,
+}
+
+component DarkButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <float> zoom: 1;
+    in property <brush> idle-color: #003e0bba;
+    in property <brush> selected-color: #3b5b44;
+    in property <brush> hover-color: #005e13;
+    in property <color> text-color: #edffed;
+    in property <bool> outlined: false;
+    in property <color> outline-color: #78a47b;
+    callback clicked;
+    height: 42px * zoom;
+    border-radius: 9px * zoom;
+    border-width: outlined ? 1px * zoom : 0px;
+    border-color: root.outline-color;
+    background: hit.has-hover ? hover-color : active ? selected-color : idle-color;
+    animate background { duration: 120ms; }
+    Text { text: root.label; color: root.text-color; font-size: 12px * zoom; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+    hit := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component WindowControl inherits Rectangle {
+    in property <int> kind;
+    in property <float> zoom: 1;
+    callback clicked;
+    width: 36px * zoom; height: 36px * zoom;
+    border-radius: 8px * zoom;
+    background: hit.has-hover ? (kind == 2 ? #d94444 : #d3ffc929) : transparent;
+    animate background { duration: 120ms; }
+    if kind == 0: Image { x: 9px * zoom; y: 9px * zoom; width: 18px * zoom; height: 18px * zoom; source: @image-url("assets/minimize.svg"); }
+    if kind == 1: Image { x: 9px * zoom; y: 9px * zoom; width: 18px * zoom; height: 18px * zoom; source: @image-url("assets/maximize.svg"); }
+    if kind == 2: Image { x: 9px * zoom; y: 9px * zoom; width: 18px * zoom; height: 18px * zoom; source: @image-url("assets/close.svg"); }
+    hit := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component AppWindow inherits Window {
+    title: "LAA Launcher";
+    icon: root.themed-icon;
+    no-frame: true;
+    resize-border-width: 6px;
+    preferred-width: 1020px; preferred-height: 680px;
+    min-width: 900px; min-height: 620px;
+    background: #005b0c;
+    default-font-family: "Manrope";
+    in property <[PackView]> packs;
+    in property <[AccentPreset]> accent-presets;
+    in-out property <int> selected-index: 0;
+    in-out property <string> nickname: "";
+    in-out property <int> memory-mb: 6144;
+    in-out property <bool> ely-mode: false;
+    in-out property <bool> english: false;
+    in-out property <bool> settings-open: false;
+    in-out property <bool> nickname-invalid: false;
+    in property <color> accent-color: #0b7229;
+    in property <image> themed-icon: @image-url("assets/laa-icon.png");
+    in property <color> accent-soft-color: #b8ed85;
+    in property <bool> accent-is-default: true;
+    in-out property <string> accent-hex: "";
+    in-out property <string> accent-draft: "";
+    in-out property <bool> accent-modal-open: false;
+    in-out property <bool> ignore-pack-color: true;
+    in property <bool> saved-ignore-pack-color: true;
+    in-out property <bool> accent-valid: true;
+    in-out property <color> accent-preview-color: #0b7229;
+    in-out property <color> picker-base-color: #00ff00;
+    in-out property <float> picker-hue: 0.35;
+    in-out property <float> picker-saturation: 0.85;
+    in-out property <float> picker-value: 0.65;
+    in property <[CardLayer]> card-layers;
+    in property <bool> custom-card: false;
+    in property <bool> has-media: false;
+    in-out property <int> random-seed: 0;
+    in property <string> status: "";
+    in property <bool> busy: false;
+    in-out property <bool> game-running: false;
+    in-out property <bool> game-stopping: false;
+    in property <string> ely-account: "";
+    in-out property <bool> login-open: false;
+    in property <string> login-code: "";
+    in-out property <bool> login-code-copied: false;
+    in property <string> login-url: "";
+    in property <string> login-status: "";
+    in-out property <bool> activity-open: false;
+    in-out property <bool> activity-error: false;
+    in property <string> activity-title: "";
+    in property <string> activity-message: "";
+    in property <bool> activity-note: false;
+    in property <bool> activity-has-progress: false;
+    in property <float> activity-progress: 0;
+    property <int> spinner-step: 0;
+    in property <Texts> tr;
+    property <float> k: Math.min(1.6, Math.min(root.width / 1020px, root.height / 680px));
+    property <length> detail-gap: nickname-invalid && !ely-mode ? 20px * k : 0px;
+    callback play(); callback force-stop-game(); callback save-settings(string, int, bool, bool); callback nickname-edited(string, int, bool, bool);
+    callback accent-changed(string); callback accent-preview(string);
+    callback accent-pick-hue(float); callback accent-pick-sv(float, float);
+    callback login-ely(); callback cancel-login(); callback open-login-url(); callback copy-login-code(); callback open-pinecone(); callback open-pack-editor(); callback open-discord();
+    callback selected(int); callback language-changed(bool); callback memory-dragged(float);
+    callback dismiss-activity();
+    callback auth-mode-changed(bool);
+    callback media-tick();
+    callback video-control(string, int);
+    callback video-seek(string, float);
+    changed login-open => { if (root.login-open) { page-focus.focus(); } }
+    changed activity-open => { if (root.activity-open) { page-focus.focus(); } }
+    changed accent-modal-open => { if (root.accent-modal-open) { page-focus.focus(); } }
+    forward-focus: page-focus;
+    page-focus := FocusScope {
+        width: parent.width; height: parent.height;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if root.login-open { root.cancel-login(); }
+                else if root.activity-open { root.dismiss-activity(); }
+                else if root.accent-modal-open {
+                    root.ignore-pack-color = root.saved-ignore-pack-color;
+                    root.accent-modal-open = false;
+                }
+                else if root.settings-open {
+                    root.settings-open = false;
+                    root.save-settings(root.nickname, root.memory-mb, root.ely-mode, root.english);
+                }
+                return accept;
+            }
+            return reject;
+        }
+    Timer { interval: 16ms; running: root.activity-open && !root.activity-error; triggered => { root.spinner-step = Math.mod(root.spinner-step + 1, 60); } }
+    Timer { interval: 40ms; running: root.has-media && !root.settings-open; triggered => { root.media-tick(); } }
+
+    Rectangle { width: parent.width; height: parent.height; background: root.accent-is-default ? @linear-gradient(155deg, #005b0c 0%, #007b0b 57%, #00bf13 100%) : @linear-gradient(155deg, root.accent-color.darker(73%) 0%, root.accent-color.darker(52%) 57%, root.accent-color.darker(30%) 100%); animate background { duration: 450ms; } }
+    canvas := Rectangle {
+    x: 0px;
+    y: 0px;
+    width: root.width;
+    height: root.height;
+    clip: true;
+    background: transparent;
+    Rectangle {
+        x: 0px * root.k; y: 0px * root.k; width: canvas.width; height: 78px * root.k; background: transparent;
+        WindowMoveArea {
+            Rectangle { x: 18px * root.k; y: 14px * root.k; width: 51px * root.k; height: 51px * root.k; border-radius: 12px * root.k; background: root.accent-is-default ? @linear-gradient(160deg, #005200, #00bf13) : @linear-gradient(160deg, root.accent-color.darker(68%), root.accent-color.darker(12%)); clip: true;
+                drop-shadow-offset-y: 6px * root.k; drop-shadow-blur: 18px * root.k; drop-shadow-color: #00000088;
+                Image { width: parent.width; height: parent.height; source: @image-url("assets/laa-mark.png"); image-fit: contain; image-rendering: smooth; }
+            }
+            Text { x: 82px * root.k; y: 26px * root.k; text: "LAA Launcher"; color: white; font-family: "Unbounded"; font-weight: 700; font-size: 21px * root.k; letter-spacing: -0.8px * root.k; }
+        }
+        DarkButton { zoom: root.k; x: parent.width - 252px * root.k; y: 21px * root.k; width: 100px * root.k; height: 36px * root.k; idle-color: root.accent-color.darker(72%); hover-color: root.accent-color.darker(48%); label: tr.settings; clicked => { root.settings-open = true; } }
+        WindowControl { x: parent.width - 140px * root.k; y: 21px * root.k; zoom: root.k; kind: 0; clicked => { root.minimized = true; } }
+        WindowControl { x: parent.width - 102px * root.k; y: 21px * root.k; zoom: root.k; kind: 1; clicked => { root.maximized = !root.maximized; } }
+        WindowControl { x: parent.width - 64px * root.k; y: 21px * root.k; zoom: root.k; kind: 2; clicked => { root.close(); } }
+    }
+    Text { x: 16px * root.k; y: 102px * root.k; text: tr.packs; color: root.accent-soft-color; font-size: 10px * root.k; letter-spacing: 1.8px * root.k; font-weight: 800; }
+    Flickable {
+        x: 16px * root.k; y: 132px * root.k; width: 220px * root.k; height: canvas.height - 280px * root.k;
+        content-height: packs.length * 88px * root.k;
+        for item[index] in packs: Rectangle {
+            x: 0px * root.k; y: index * 88px * root.k; width: 220px * root.k; height: 76px * root.k; border-radius: 13px * root.k;
+            border-width: selected-index == index ? 2px * root.k : 1px * root.k;
+            border-color: selected-index == index ? root.accent-soft-color : root.accent-is-default ? #678e6b : root.accent-color.brighter(25%);
+            background: item-hit.has-hover ? root.accent-color.darker(47%) : selected-index == index ? root.accent-color.darker(65%) : root.accent-color.darker(74%);
+            animate background { duration: 120ms; }
+            drop-shadow-offset-y: selected-index == index ? 7px * root.k : 0px;
+            drop-shadow-blur: selected-index == index ? 20px * root.k : 0px;
+            drop-shadow-color: selected-index == index ? #00000055 : transparent;
+            Rectangle { x: 14px * root.k; y: 18px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: root.accent-soft-color; }
+            Text { x: 32px * root.k; y: 12px * root.k; width: 175px * root.k; text: item.name; color: white; font-size: 12px * root.k; font-weight: 800; }
+            Text { x: 32px * root.k; y: 45px * root.k; width: 175px * root.k; text: item.installed ? item.installed-version : tr.not-installed; color: root.accent-is-default ? #afd5ab : root.accent-soft-color; font-size: 10px * root.k; }
+            item-hit := TouchArea { mouse-cursor: pointer; clicked => { root.selected-index = index; root.selected(index); } }
+        }
+    }
+    Rectangle { x: 16px * root.k; y: canvas.height - 66px * root.k; width: 128px * root.k; height: 40px * root.k; border-radius: 9px * root.k; background: discord-hit.has-hover ? root.accent-color.darker(48%) : root.accent-color.darker(72%);
+        animate background { duration: 120ms; }
+        Text { text: "Discord ↗"; color: root.accent-is-default ? #e6ffe1 : white; font-size: 12px * root.k; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+        discord-hit := TouchArea { mouse-cursor: pointer; clicked => { root.open-discord(); } }
+    }
+    Rectangle {
+        x: 261px * root.k; y: 118px * root.k; width: canvas.width - 290px * root.k; height: canvas.height - 320px * root.k;
+        border-radius: 21px * root.k; clip: true; background: root.accent-is-default ? @linear-gradient(140deg, #064b14 0%, #008115 100%) : @linear-gradient(140deg, root.accent-color.darker(68%) 0%, root.accent-color.darker(39%) 100%);
+        animate background { duration: 450ms; }
+        border-width: 1px * root.k; border-color: root.accent-is-default ? #66976b : root.accent-color.brighter(20%);
+        drop-shadow-offset-y: 24px * root.k;
+        drop-shadow-blur: 65px * root.k;
+        drop-shadow-color: #00000061;
+        Rectangle { width: parent.width; height: parent.height; opacity: 0.18; background: @radial-gradient(circle 320px * root.k at parent.width * 0.85 30px * root.k, root.accent-soft-color 0%, transparent 100%); }
+        Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px * root.k; opacity: 0.22; background: @linear-gradient(90deg, transparent 0%, root.accent-soft-color 25%, root.accent-soft-color 75%, transparent 100%); }
+
+        if !root.custom-card: Rectangle { x: 43px * root.k; y: 66px * root.k; width: 23px * root.k; height: 1px * root.k; background: root.accent-soft-color; }
+        header-label := Text { visible: !root.custom-card; x: 77px * root.k; y: 49px * root.k; height: 36px * root.k; text: packs.length > selected-index ? packs[selected-index].name.to-uppercase() : "LAA"; color: root.accent-soft-color; font-size: 10px * root.k; letter-spacing: 1.7px * root.k; font-weight: 800; vertical-alignment: center; }
+        if !root.custom-card: Rectangle { x: header-label.x + header-label.width + 15px * root.k; y: 49px * root.k; width: badge-text.width + 28px * root.k; height: 36px * root.k; border-radius: 18px * root.k; border-width: 1px * root.k; border-color: root.accent-is-default ? #6a9670 : root.accent-color.brighter(35%); background: root.accent-color.darker(70%);
+            badge-text := Text { x: 14px * root.k; y: 0px; height: parent.height; text: packs.length > selected-index ? tr.pack-version + " " + packs[selected-index].version : ""; color: white; font-size: 10px * root.k; font-weight: 800; vertical-alignment: center; }
+        }
+        if !root.custom-card: Rectangle { x: 43px * root.k; y: 96px * root.k; width: parent.width - 86px * root.k; height: 180px * root.k; background: transparent;
+            Text { x: 0px; y: 0px; width: parent.width; height: parent.height; text: packs.length > selected-index ? packs[selected-index].name : ""; color: white; font-family: "Unbounded"; font-size: 47px * root.k; font-weight: 600; letter-spacing: -3.5px * root.k; wrap: word-wrap; horizontal-alignment: left; vertical-alignment: center; }
+        }
+        for layer in root.card-layers: Rectangle {
+            x: parent.width * layer.x; y: parent.height * layer.y;
+            width: parent.width * layer.w; height: parent.height * layer.h;
+            background: transparent; opacity: layer.opacity;
+            Image { width: parent.width; height: parent.height; source: layer.picture; image-fit: cover; }
+            if layer.player && self.width >= 90px * root.k && self.height >= 49px * root.k: VideoControls {
+                x: 4px * root.k; y: parent.height - self.height - 4px * root.k;
+                width: Math.min(220px * root.k, parent.width - 8px * root.k);
+                zoom: root.k; accent: root.accent-soft-color;
+                paused: layer.paused; muted: layer.muted; position: layer.position; duration: layer.duration;
+                action(action) => { root.video-control(layer.video-key, action); }
+                seek(fraction) => { root.video-seek(layer.video-key, fraction); }
+            }
+        }
+    }
+    Rectangle {
+        x: 261px * root.k + (canvas.width - 290px * root.k - 330px * root.k) / 2; y: canvas.height - 176px * root.k; width: 330px * root.k; height: 76px * root.k; border-radius: 12px * root.k; background: game-running ? (play-hit.has-hover ? #ffc5b4 : #ffb39d) : play-hit.has-hover && !busy ? root.accent-soft-color.brighter(10%) : root.accent-soft-color;
+        drop-shadow-offset-y: 8px * root.k; drop-shadow-blur: 30px * root.k; drop-shadow-color: #00000066;
+        animate background { duration: 450ms; }
+        Text { text: game-running ? (game-stopping ? tr.stopping-game : tr.stop-game) : busy ? tr.wait : ely-mode && ely-account == "" ? tr.setup-ely : packs.length > selected-index && !packs[selected-index].installed ? tr.install-and-play : tr.play; color: game-running ? #5b1e16 : #19241e; font-family: "Unbounded"; font-size: game-running ? 15px * root.k : 21px * root.k; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        play-hit := TouchArea { enabled: game-running ? !game-stopping : !busy; mouse-cursor: pointer; clicked => { if (root.game-running) { root.force-stop-game(); } else { root.play(); } } }
+    }
+    Rectangle { x: 261px * root.k; y: canvas.height - 65px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: root.accent-soft-color; }
+    Text { x: 276px * root.k; y: canvas.height - 72px * root.k; width: canvas.width - 300px * root.k; height: 23px * root.k; text: status; color: root.accent-is-default ? #e1f8de : white; font-size: 11px * root.k; vertical-alignment: center; }
+
+    settings-screen := Rectangle {
+        x: 0px; y: -canvas.height; width: canvas.width; height: canvas.height;
+        background: root.accent-is-default ? @linear-gradient(145deg, #173624 0%, #13291c 70%, #0d2115 100%) : @linear-gradient(145deg, root.accent-color.darker(70%) 0%, root.accent-color.darker(78%) 70%, root.accent-color.darker(85%) 100%);
+        TouchArea { width: parent.width; height: parent.height; }
+        WindowMoveArea { x: 0px; y: 0px; width: parent.width - 90px * root.k; height: 114px * root.k; }
+        Text { x: (parent.width - 560px * root.k) / 2; y: 44px * root.k; text: tr.parameters; color: root.accent-soft-color; font-size: 10px * root.k; font-weight: 800; }
+        Text { x: (parent.width - 560px * root.k) / 2; y: 65px * root.k; text: tr.settings; color: white; font-family: "Unbounded"; font-size: 27px * root.k; font-weight: 700; }
+        Rectangle { x: parent.width - 72px * root.k; y: 24px * root.k; width: 48px * root.k; height: 48px * root.k; border-radius: 10px * root.k; background: close-hit.has-hover ? root.accent-color.darker(30%) : transparent;
+            animate background { duration: 120ms; }
+            Image { x: 15px * root.k; y: 15px * root.k; width: 18px * root.k; height: 18px * root.k; source: @image-url("assets/close.svg"); }
+            close-hit := TouchArea { mouse-cursor: pointer; clicked => { root.settings-open = false; root.save-settings(root.nickname, root.memory-mb, root.ely-mode, root.english); } }
+        }
+        Rectangle {
+            x: (parent.width - 560px * root.k) / 2; y: 145px * root.k; width: 560px * root.k; height: parent.height - 180px * root.k; background: transparent;
+            Rectangle { x: 0px * root.k; y: 0px * root.k; width: 560px * root.k; height: 46px * root.k; border-radius: 10px * root.k; background: root.accent-is-default ? #112219 : root.accent-color.darker(82%);
+                Rectangle { x: ely-mode ? 282px * root.k : 4px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; border-radius: 7px * root.k; background: root.accent-is-default ? #3b5b44 : root.accent-color.darker(27%);
+                    animate x { duration: 200ms; easing: ease-in-out; }
+                }
+                DarkButton { zoom: root.k; x: 4px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: ely-mode ? (root.accent-is-default ? #9fbea4 : root.accent-soft-color) : white; label: tr.offline; active: !ely-mode; clicked => { root.ely-mode = false; root.nickname-invalid = false; root.auth-mode-changed(false); root.save-settings(root.nickname, root.memory-mb, false, root.english); } }
+                DarkButton { zoom: root.k; x: 282px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: ely-mode ? white : (root.accent-is-default ? #9fbea4 : root.accent-soft-color); label: "Ely.by"; active: ely-mode; clicked => { root.ely-mode = true; root.nickname-invalid = false; root.auth-mode-changed(true); root.save-settings(root.nickname, root.memory-mb, true, root.english); } }
+            }
+            if !ely-mode: Rectangle {
+                x: 0px * root.k; y: 70px * root.k; width: 560px * root.k; height: 122px * root.k; background: transparent;
+                Text { x: 0px * root.k; y: 0px * root.k; text: tr.nickname; color: root.accent-is-default ? #cde8ce : root.accent-soft-color; font-size: 10px * root.k; font-weight: 800; }
+                Rectangle { x: 0px * root.k; y: 22px * root.k; width: 560px * root.k; height: 52px * root.k; border-radius: 8px * root.k; border-width: 1px * root.k; border-color: root.nickname-invalid ? #ff816b : root.accent-is-default ? #57715b : root.accent-color.brighter(45%); background: root.accent-is-default ? #0d1e15 : root.accent-color.darker(84%);
+                    Text { x: 15px * root.k; y: 0px; width: parent.width - 30px * root.k; height: parent.height; text: root.nickname == "" ? tr.nickname-placeholder : ""; color: root.accent-is-default ? #718777 : root.accent-soft-color; font-size: 14px * root.k; vertical-alignment: center; }
+                    TextInput { x: 15px * root.k; y: 0px * root.k; width: parent.width - 30px * root.k; height: parent.height; text <=> root.nickname; color: white; font-size: 14px * root.k; vertical-alignment: center; edited => { root.nickname-invalid = false; root.nickname-edited(root.nickname, root.memory-mb, root.ely-mode, root.english); } key-pressed(event) => { if event.text == Key.Escape { root.settings-open = false; root.save-settings(root.nickname, root.memory-mb, root.ely-mode, root.english); return accept; } return reject; } }
+                }
+                if root.nickname-invalid: Text { x: 0px * root.k; y: 83px * root.k; width: 560px * root.k; text: tr.nickname-error; color: #ff9c87; font-size: 11px * root.k; wrap: word-wrap; }
+                Text { x: 0px * root.k; y: root.nickname-invalid ? 105px * root.k : 83px * root.k; width: 560px * root.k; text: tr.nickname-hint; color: root.accent-is-default ? #9bb9a1 : root.accent-soft-color; font-size: 11px * root.k; wrap: word-wrap; }
+            }
+            if ely-mode: Rectangle {
+                x: 0px * root.k; y: 70px * root.k; width: 560px * root.k; height: 122px * root.k; background: transparent;
+                Text { x: 0px * root.k; y: 0px * root.k; text: ely-account == "" ? tr.no-ely-account : tr.account + ": " + ely-account; color: root.accent-is-default ? #9bb9a1 : root.accent-soft-color; font-size: 11px * root.k; }
+                DarkButton { zoom: root.k; x: 0px * root.k; y: 25px * root.k; width: 560px * root.k; height: 46px * root.k; selected-color: root.accent-is-default ? #294632 : root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); outlined: true; outline-color: root.accent-is-default ? #78a47b : root.accent-color.brighter(35%); label: ely-account == "" ? tr.ely-login : tr.ely-switch; active: true; clicked => { root.login-ely(); } }
+                if ely-account != "": Text { x: 0px; y: 83px * root.k; text: tr.ely-connected; color: root.accent-soft-color; font-size: 11px * root.k; }
+            }
+            Text { x: 0px * root.k; y: 178px * root.k + root.detail-gap; text: tr.memory; color: root.accent-is-default ? #cde8ce : root.accent-soft-color; font-size: 10px * root.k; font-weight: 800; }
+            Text { x: 505px * root.k; y: 178px * root.k + root.detail-gap; width: 55px * root.k; text: (Math.max(2048, Math.min(16384, memory-mb)) / 1024) + " GB"; color: root.accent-is-default ? #cde8ce : root.accent-soft-color; font-size: 10px * root.k; horizontal-alignment: right; }
+            Rectangle { x: 10px * root.k; y: 213px * root.k + root.detail-gap; width: 540px * root.k; height: slider-touch.has-hover ? 8px * root.k : 6px * root.k; border-radius: 4px * root.k; background: slider-touch.has-hover ? #69746c : #4d5550;
+                animate height { duration: 120ms; } animate background { duration: 120ms; }
+                Rectangle { x: 0px; y: 0px; width: (Math.max(2048, Math.min(16384, root.memory-mb)) - 2048) * parent.width / 14336; height: parent.height; border-radius: 3px * root.k; background: root.accent-soft-color; }
+            }
+            Rectangle { x: (Math.max(2048, Math.min(16384, root.memory-mb)) - 2048) * 540px * root.k / 14336; y: (slider-touch.has-hover ? 205px * root.k : 206px * root.k) + root.detail-gap; width: slider-touch.has-hover ? 22px * root.k : 20px * root.k; height: slider-touch.has-hover ? 22px * root.k : 20px * root.k; border-radius: 11px * root.k; background: root.accent-soft-color;
+                animate width { duration: 120ms; } animate height { duration: 120ms; }
+            }
+            slider-touch := TouchArea { x: 0px * root.k; y: 198px * root.k + root.detail-gap; width: 560px * root.k; height: 30px * root.k;
+                mouse-cursor: pointer;
+                clicked => { root.memory-dragged((slider-touch.mouse-x - 10px * root.k) / (540px * root.k)); }
+                moved => { if slider-touch.pressed { root.memory-dragged((slider-touch.mouse-x - 10px * root.k) / (540px * root.k)); } }
+            }
+            Text { x: 0px * root.k; y: 249px * root.k + root.detail-gap; text: tr.language; color: root.accent-is-default ? #cde8ce : root.accent-soft-color; font-size: 10px * root.k; font-weight: 800; }
+            Rectangle { x: 0px; y: 272px * root.k + root.detail-gap; width: 560px * root.k; height: 46px * root.k; border-radius: 10px * root.k; background: root.accent-is-default ? #112219 : root.accent-color.darker(82%);
+                Rectangle { x: english ? 282px * root.k : 4px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; border-radius: 7px * root.k; background: root.accent-is-default ? #3b5b44 : root.accent-color.darker(27%);
+                    animate x { duration: 200ms; easing: ease-in-out; }
+                }
+                DarkButton { zoom: root.k; x: 4px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: english ? (root.accent-is-default ? #9fbea4 : root.accent-soft-color) : white; label: "Русский"; active: !english; clicked => { root.english = false; root.language-changed(false); } }
+                DarkButton { zoom: root.k; x: 282px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: english ? white : (root.accent-is-default ? #9fbea4 : root.accent-soft-color); label: "English"; active: english; clicked => { root.english = true; root.language-changed(true); } }
+            }
+            DarkButton { zoom: root.k; x: 0px * root.k; y: 337px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; selected-color: root.accent-is-default ? #294632 : root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); outlined: true; outline-color: root.accent-is-default ? #78a47b : root.accent-color.brighter(35%); label: tr.pinecone-settings; active: true; clicked => { root.open-pinecone(); } }
+            Rectangle { x: 0px; y: 391px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; border-radius: 9px * root.k; border-width: 1px * root.k; border-color: root.accent-is-default ? #78a47b : root.accent-color.brighter(40%); background: accent-picker-hit.has-hover ? root.accent-color.darker(30%) : root.accent-is-default ? #294632 : root.accent-color.darker(47%);
+                animate background { duration: 120ms; }
+                Text { x: 16px * root.k; text: tr.accent-color-label; color: white; font-size: 12px * root.k; font-weight: 800; vertical-alignment: center; }
+                Rectangle { x: parent.width - 145px * root.k; y: 9px * root.k; width: 24px * root.k; height: 24px * root.k; border-radius: 7px * root.k; background: root.accent-color; border-width: 1px * root.k; border-color: root.accent-soft-color; }
+                Text { x: parent.width - 110px * root.k; width: 90px * root.k; text: root.accent-hex; color: root.accent-is-default ? #cde8ce : root.accent-soft-color; font-size: 11px * root.k; vertical-alignment: center; }
+                accent-picker-hit := TouchArea { mouse-cursor: pointer; clicked => { root.accent-draft = root.accent-hex; root.ignore-pack-color = root.saved-ignore-pack-color; root.accent-preview(root.accent-draft); root.accent-modal-open = true; } }
+            }
+            DarkButton { zoom: root.k; x: 0px * root.k; y: 445px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; selected-color: root.accent-is-default ? #294632 : root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); outlined: true; outline-color: root.accent-is-default ? #78a47b : root.accent-color.brighter(35%); label: tr.pack-editor; active: true; clicked => { root.open-pack-editor(); } }
+        }
+    }
+    states [
+        opened when root.settings-open: {
+            settings-screen.y: 0px;
+            in-out { animate settings-screen.y { duration: 260ms; easing: ease-in-out; } }
+        }
+        closed when !root.settings-open: {
+            settings-screen.y: -canvas.height;
+        }
+    ]
+    if accent-modal-open: Rectangle {
+        x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #000000b8;
+        TouchArea { width: parent.width; height: parent.height; }
+        Rectangle {
+            x: (parent.width - 420px * root.k) / 2; y: (parent.height - 530px * root.k) / 2;
+            width: 420px * root.k; height: 530px * root.k; border-radius: 17px * root.k;
+            border-width: 1px * root.k; border-color: root.accent-soft-color; background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
+            drop-shadow-offset-y: 22px * root.k; drop-shadow-blur: 70px * root.k; drop-shadow-color: #000000a0;
+            Text { x: 24px * root.k; y: 20px * root.k; text: tr.accent-color-label; color: white; font-family: "Unbounded"; font-size: 18px * root.k; font-weight: 600; }
+            Text { x: 24px * root.k; y: 56px * root.k; width: parent.width - 48px * root.k; text: tr.accent-hint; color: root.accent-is-default ? #a8c9aa : root.accent-soft-color; font-size: 11px * root.k; wrap: word-wrap; }
+            color-square := Rectangle { x: 24px * root.k; y: 88px * root.k; width: parent.width - 48px * root.k; height: 160px * root.k; border-radius: 9px * root.k; clip: true; background: root.picker-base-color;
+                Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(90deg, white 0%, transparent 100%); }
+                Rectangle { width: parent.width; height: parent.height; background: @linear-gradient(0deg, black 0%, transparent 100%); }
+                Rectangle { x: Math.max(0px, Math.min(parent.width - 13px * root.k, parent.width * root.picker-saturation - 6px * root.k)); y: Math.max(0px, Math.min(parent.height - 13px * root.k, parent.height * (1 - root.picker-value) - 6px * root.k)); width: 13px * root.k; height: 13px * root.k; border-radius: 7px * root.k; border-width: 2px * root.k; border-color: white; background: transparent; drop-shadow-blur: 4px * root.k; drop-shadow-color: #000000aa; }
+                square-hit := TouchArea { mouse-cursor: pointer; clicked => { root.accent-pick-sv(square-hit.mouse-x / color-square.width, square-hit.mouse-y / color-square.height); } moved => { if square-hit.pressed { root.accent-pick-sv(square-hit.mouse-x / color-square.width, square-hit.mouse-y / color-square.height); } } }
+            }
+            hue-strip := Rectangle { x: 24px * root.k; y: 263px * root.k; width: parent.width - 48px * root.k; height: 16px * root.k; border-radius: 8px * root.k; clip: true; background: @linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);
+                Rectangle { x: Math.max(0px, Math.min(parent.width - 6px * root.k, parent.width * root.picker-hue - 3px * root.k)); width: 6px * root.k; height: parent.height; border-radius: 3px * root.k; background: white; border-width: 1px * root.k; border-color: #101c12; }
+                hue-hit := TouchArea { mouse-cursor: pointer; clicked => { root.accent-pick-hue(hue-hit.mouse-x / hue-strip.width); } moved => { if hue-hit.pressed { root.accent-pick-hue(hue-hit.mouse-x / hue-strip.width); } } }
+            }
+            for preset[index] in root.accent-presets: Rectangle {
+                x: 24px * root.k + (root.accent-presets.length > 1 ? index * (parent.width - 82px * root.k) / (root.accent-presets.length - 1) : 0px); y: 297px * root.k; width: 34px * root.k; height: 34px * root.k; border-radius: 17px * root.k;
+                background: preset.color;
+                border-width: root.accent-draft == preset.hex ? 3px * root.k : 1px * root.k; border-color: root.accent-draft == preset.hex ? white : #b2d5b277;
+                TouchArea { mouse-cursor: pointer; clicked => { root.ignore-pack-color = true; root.accent-draft = preset.hex; root.accent-preview(preset.hex); } }
+            }
+            Rectangle { x: 24px * root.k; y: 346px * root.k; width: parent.width - 48px * root.k; height: 40px * root.k; border-radius: 8px * root.k; background: root.accent-preview-color;
+                Text { x: 13px * root.k; text: root.accent-draft; color: white; font-size: 12px * root.k; font-weight: 800; vertical-alignment: center; }
+            }
+            Rectangle { x: 24px * root.k; y: 395px * root.k; width: parent.width - 48px * root.k; height: 32px * root.k; border-radius: 8px * root.k; border-width: 1px * root.k; border-color: root.accent-valid ? white : #ff8b78; background: root.accent-is-default ? #0d1e15 : root.accent-color.darker(84%);
+                color-input := TextInput { x: 13px * root.k; width: parent.width - 26px * root.k; height: parent.height; text <=> root.accent-draft; color: white; font-size: 11px * root.k; vertical-alignment: center; edited => { root.ignore-pack-color = true; root.accent-preview(color-input.text); } key-pressed(event) => { if event.text == Key.Escape { root.ignore-pack-color = root.saved-ignore-pack-color; root.accent-modal-open = false; return accept; } return reject; } }
+            }
+            if !root.accent-valid: Text { x: 24px * root.k; y: 432px * root.k; text: tr.accent-invalid; color: #ff9c87; font-size: 10px * root.k; }
+            Rectangle { x: 24px * root.k; y: 440px * root.k; width: parent.width - 48px * root.k; height: 30px * root.k; background: transparent;
+                Rectangle { x: 0px; y: 4px * root.k; width: 20px * root.k; height: 20px * root.k; border-radius: 5px * root.k; border-width: 1px * root.k; border-color: white; background: root.ignore-pack-color ? root.accent-soft-color : transparent;
+                    if root.ignore-pack-color: Text { text: "✓"; color: #102116; font-size: 14px * root.k; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                }
+                Text { x: 30px * root.k; width: parent.width - 30px * root.k; height: parent.height; text: tr.accent-override; color: white; font-size: 11px * root.k; vertical-alignment: center; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.ignore-pack-color = !root.ignore-pack-color; } }
+            }
+            DarkButton { zoom: root.k; x: 24px * root.k; y: 482px * root.k; width: 178px * root.k; height: 36px * root.k; idle-color: root.accent-color.darker(45%); hover-color: root.accent-color.darker(25%); label: tr.cancel; clicked => { root.ignore-pack-color = root.saved-ignore-pack-color; root.accent-modal-open = false; } }
+            DarkButton { zoom: root.k; x: 218px * root.k; y: 482px * root.k; width: 178px * root.k; height: 36px * root.k; idle-color: root.accent-soft-color; hover-color: root.accent-soft-color.brighter(10%); text-color: #19241e; label: tr.apply-color; clicked => { if (root.accent-valid) { root.accent-changed(root.accent-draft); } } }
+        }
+    }
+    if activity-open: Rectangle {
+        x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #000000b0;
+        TouchArea { width: parent.width; height: parent.height; }
+        activity-card := Rectangle {
+            property <length> content-gap: 14px * root.k;
+            // Text bounds include font spacing above and below the visible letters.
+            property <length> text-bottom-padding: content-gap + 6px * root.k;
+            property <length> progress-height: 7px * root.k;
+            property <length> action-y: activity-message-view.y + activity-message-view.height + content-gap;
+            property <length> note-y: action-y + (activity-has-progress ? progress-height + content-gap : 0px);
+            x: (parent.width - (activity-error ? 380px : 370px) * root.k) / 2;
+            y: (parent.height - self.height) / 2;
+            width: (activity-error ? 380px : 370px) * root.k;
+            height: activity-error ? action-y + (38px + 18px) * root.k
+                : activity-note ? note-y + activity-note-view.height + text-bottom-padding
+                : activity-has-progress ? action-y + progress-height + 22px * root.k
+                : activity-message-view.y + activity-message-view.height + text-bottom-padding;
+            border-radius: 16px * root.k; border-width: 1px * root.k; border-color: root.accent-soft-color;
+            background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
+            drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #000000a0;
+            if !activity-error: Image { x: (parent.width - 23px * root.k) / 2; y: 18px * root.k; width: 23px * root.k; height: 23px * root.k;
+                source: @image-url("assets/spinner.svg"); colorize: root.accent-soft-color; transform-rotation: root.spinner-step * 6deg;
+            }
+            if activity-error: Rectangle { x: (parent.width - 23px * root.k) / 2; y: 18px * root.k; width: 23px * root.k; height: 23px * root.k;
+                border-radius: 13px * root.k; border-width: 3px * root.k; border-color: #ff8b78; background: transparent;
+            }
+            activity-title-view := Text { x: 20px * root.k; y: 55px * root.k; width: parent.width - 40px * root.k;
+                text: activity-title; color: white; font-family: "Unbounded"; font-size: 15px * root.k; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top;
+            }
+            activity-message-view := Text { x: 24px * root.k; y: activity-title-view.y + activity-title-view.height + activity-card.content-gap; width: parent.width - 48px * root.k;
+                text: activity-message; color: root.accent-is-default ? #d7f1d7 : white; font-size: 12px * root.k; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top;
+            }
+            if activity-has-progress && !activity-error: Rectangle { x: 30px * root.k; y: activity-card.action-y; width: parent.width - 60px * root.k; height: activity-card.progress-height; border-radius: 4px * root.k; background: #4d5550;
+                Rectangle { x: 0px; y: 0px; width: parent.width * Math.max(0, Math.min(1, root.activity-progress)); height: parent.height; border-radius: 4px * root.k; background: root.accent-soft-color;
+                    animate width { duration: 100ms; }
+                }
+            }
+            activity-note-view := Text { visible: activity-note && !activity-error; x: 20px * root.k; y: activity-card.note-y; width: parent.width - 40px * root.k; text: tr.data-preserved; color: root.accent-soft-color; font-size: 11px * root.k; horizontal-alignment: center; wrap: word-wrap; }
+            if activity-error: DarkButton { zoom: root.k; x: (parent.width - 116px * root.k) / 2; y: activity-card.action-y; width: 116px * root.k; height: 38px * root.k;
+                idle-color: root.accent-soft-color; hover-color: root.accent-soft-color.brighter(10%); text-color: #19241e; label: tr.close; clicked => { root.dismiss-activity(); }
+            }
+        }
+    }
+    if login-open: Rectangle {
+        x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #000000b0;
+        TouchArea { width: parent.width; height: parent.height; }
+        Rectangle {
+            property <length> card-height: root.login-code == "" ? 170px * root.k : 330px * root.k;
+            x: (parent.width - 380px * root.k) / 2; y: (parent.height - self.card-height) / 2;
+            width: 380px * root.k; height: self.card-height;
+            border-radius: 16px * root.k; border-width: 1px * root.k; border-color: root.accent-soft-color;
+            background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
+            drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #000000a0;
+            Text { x: 24px * root.k; y: 24px * root.k; width: parent.width - 48px * root.k; text: tr.login-title; color: white; font-family: "Unbounded"; font-size: 17px * root.k; font-weight: 600; horizontal-alignment: center; }
+            Text { x: 24px * root.k; y: 72px * root.k; width: parent.width - 48px * root.k; text: root.login-code == "" ? root.login-status : tr.login-instruction; color: root.accent-is-default ? #d7f1d7 : white; font-size: 12px * root.k; horizontal-alignment: center; wrap: word-wrap; }
+            Text { x: 24px * root.k; y: 113px * root.k; width: parent.width - 48px * root.k; text: root.login-code; color: root.accent-soft-color; font-family: "Unbounded"; font-size: 28px * root.k; font-weight: 700; horizontal-alignment: center; }
+            if root.login-code != "": DarkButton { zoom: root.k; x: 35px * root.k; y: 165px * root.k; width: parent.width - 70px * root.k; height: 42px * root.k; active: true; selected-color: root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); outline-color: root.accent-soft-color; outlined: true; label: tr.login-open-browser; clicked => { root.open-login-url(); } }
+            if root.login-code != "": DarkButton { zoom: root.k; x: 35px * root.k; y: 220px * root.k; width: parent.width - 70px * root.k; height: 36px * root.k; idle-color: root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); label: root.login-code-copied ? tr.login-code-copied : tr.login-copy-code; clicked => { root.copy-login-code(); } }
+            DarkButton { zoom: root.k; x: 35px * root.k; y: root.login-code == "" ? 112px * root.k : 271px * root.k; width: parent.width - 70px * root.k; height: 36px * root.k; idle-color: root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); label: tr.login-cancel; clicked => { root.cancel-login(); } }
+        }
+    }
+    }
+    }
+}

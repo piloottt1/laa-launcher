@@ -1,0 +1,49 @@
+name: Native launcher
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'src/**'
+      - 'pack-editor/**'
+      - 'shared/**'
+      - 'ui/**'
+      - 'config/**'
+      - 'scripts/**'
+      - 'third-party/**'
+      - '.github/workflows/native.yml'
+  pull_request:
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'src/**'
+      - 'pack-editor/**'
+      - 'shared/**'
+      - 'ui/**'
+      - 'config/**'
+      - 'scripts/**'
+      - 'third-party/**'
+      - '.github/workflows/native.yml'
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux window libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-xcb-dev xinput libxcursor-dev libxkbcommon-x11-dev libx11-dev libfontconfig1-dev libasound2-dev
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Test
+        run: cargo +stable test --workspace --locked
+      - name: Build
+        run: cargo +stable build --release --workspace --locked

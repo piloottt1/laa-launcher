@@ -5,6 +5,8 @@ release-v*/
 vendor/
 .build-tools/
 data/
+java/
+pinecone/
 *.log
 *.zip
 *.7z
@@ -12,3 +14,5 @@ icon-preview.png
 .env
 .env.local
 .env.*.local
+/target/
+__pycache__/

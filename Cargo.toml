@@ -1,0 +1,52 @@
+[package]
+name = "laa-launcher"
+version = "0.3.26"
+edition = "2021"
+license = "GPL-3.0-only"
+build = "build.rs"
+
+[workspace]
+members = ["pack-editor"]
+
+[[bin]]
+name = "laa-launcher"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+arboard = "3.7"
+md5 = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+sha2 = "0.10"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+slint = { version = "=1.19.0", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "raw-window-handle-06", "unstable-winit-030", "unstable-fontique-012", "compat-1-18"] }
+raw-window-handle = "0.6"
+rodio = { version = "=0.21.1", default-features = false, features = ["playback"] }
+ureq = "2"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+flate2 = "1"
+tar = "0.4"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+tempfile = "3"
+
+[build-dependencies]
+slint-build = "=1.19.0"
+winresource = "0.1.34"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = "s"
