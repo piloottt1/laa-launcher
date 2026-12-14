@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -149,17 +149,7 @@ pub fn error_message(paths: &Paths, lang: &str, error: &anyhow::Error) -> String
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Catalog {
-    pub schema: u32,
-    pub launcher: Artifact,
     pub packs: Vec<Pack>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Artifact {
-    pub version: String,
-    pub url: String,
-    pub sha256: String,
-    pub size: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -168,31 +158,13 @@ pub struct Pack {
     pub id: String,
     pub instance_id: String,
     pub name: String,
-    #[serde(default)]
-    pub subtitle: String,
-    #[serde(default)]
-    pub description: String,
     pub version: String,
     pub server: String,
     pub java: Option<u8>,
     pub url: String,
     pub sha256: String,
     pub size: Option<u64>,
-    #[serde(default)]
-    pub splashes: Vec<String>,
-    #[serde(default)]
-    pub splashes_en: Vec<String>,
-    pub preserve: Option<PreservePolicy>,
-    #[serde(default)]
-    pub v3: Option<crate::format_v3::V3Pack>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PreservePolicy {
-    pub paths: Vec<String>,
-    pub modified_configs: bool,
-    pub added_mods: bool,
+    pub v3: crate::format_v3::V3Pack,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -372,13 +344,7 @@ pub fn load_catalog(paths: &Paths, config: &AppConfig) -> Result<(Catalog, bool)
             bail!("catalogTooLarge");
         }
         let raw: Value = serde_json::from_slice(&bytes)?;
-        let catalog: Catalog = if raw["schema"] == 3 {
-            crate::format_v3::load(&raw, paths, config)?
-        } else if raw["schema"] == 2 {
-            load_v2(&raw, config)?
-        } else {
-            serde_json::from_slice(&bytes)?
-        };
+        let catalog = crate::format_v3::load(&raw, paths, config)?;
         validate_catalog(&catalog)?;
         fs::create_dir_all(&paths.data)?;
         fs::write(&cache, serde_json::to_vec_pretty(&catalog)?)?;
@@ -387,53 +353,12 @@ pub fn load_catalog(paths: &Paths, config: &AppConfig) -> Result<(Catalog, bool)
     if let Ok(catalog) = online {
         return Ok((catalog, true));
     }
-    for file in [
-        cache,
-        paths.root.join("config/catalog.default.json"),
-        paths.root.join("catalog.default.json"),
-    ] {
-        if let Ok(bytes) = fs::read(file) {
-            if let Ok(catalog) = serde_json::from_slice::<Catalog>(&bytes) {
-                if validate_catalog(&catalog).is_ok() {
-                    return Ok((catalog, false));
-                }
-            }
-        }
-    }
-    bail!("catalogUnavailable")
+    let bytes = fs::read(cache).context("catalogUnavailable")?;
+    let catalog: Catalog = serde_json::from_slice(&bytes).context("catalogUnavailable")?;
+    validate_catalog(&catalog).context("catalogUnavailable")?;
+    Ok((catalog, false))
 }
 
-fn load_v2(index: &Value, config: &AppConfig) -> Result<Catalog> {
-    let entries = index["packs"].as_array().context("catalogMissingPacks")?;
-    let launcher: Artifact = serde_json::from_reader(
-        ureq::get(&config.sibling_url("launcher.json")?)
-            .call()?
-            .into_reader(),
-    )?;
-    let mut packs = Vec::new();
-    for entry in entries {
-        let id = entry["id"].as_str().context("packIdMissing")?;
-        let manifest = entry["manifest"].as_str().context("packManifestMissing")?;
-        if !valid_id(id, 50, "-")
-            || !manifest.starts_with("packs/")
-            || !manifest.ends_with(".json")
-            || safe_repo_path(manifest).is_err()
-        {
-            bail!("invalidManifestPath");
-        }
-        let url = config.sibling_url(manifest)?;
-        let pack: Pack = serde_json::from_reader(ureq::get(&url).call()?.into_reader())?;
-        if pack.id != id {
-            bail!("manifestIdMismatch");
-        }
-        packs.push(pack);
-    }
-    Ok(Catalog {
-        schema: 1,
-        launcher,
-        packs,
-    })
-}
 fn safe_repo_path(path: &str) -> Result<()> {
     if path.split('/').any(|part| {
         part.is_empty()
@@ -457,22 +382,7 @@ fn valid_id(s: &str, max: usize, extra: &str) -> bool {
 fn valid_artifact(url: &str, hash: &str) -> bool {
     url.starts_with("https://") && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn valid_preserve_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains('\\')
-        && !path.contains(':')
-        && !path.split('/').any(str::is_empty)
-        && Path::new(path)
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-}
 pub fn validate_catalog(catalog: &Catalog) -> Result<()> {
-    if catalog.schema != 1
-        || !valid_id(&catalog.launcher.version, 80, "._-")
-        || !valid_artifact(&catalog.launcher.url, &catalog.launcher.sha256)
-    {
-        bail!("invalidCatalog");
-    }
     let mut ids = std::collections::HashSet::new();
     for p in &catalog.packs {
         if !valid_id(&p.id, 50, "-")
@@ -485,17 +395,7 @@ pub fn validate_catalog(catalog: &Catalog) -> Result<()> {
         {
             bail!("invalidPackRecord|id={}", p.id);
         }
-        if let Some(v3) = &p.v3 {
-            crate::format_v3::validate(p, v3)?;
-        } else {
-            let policy = p.preserve.as_ref().context("invalidPackRecord")?;
-            let mut paths = std::collections::HashSet::new();
-            for path in &policy.paths {
-                if !valid_preserve_path(path) || !paths.insert(path.to_ascii_lowercase()) {
-                    bail!("invalidPackRecord|id={}", p.id);
-                }
-            }
-        }
+        crate::format_v3::validate(p, &p.v3)?;
     }
     Ok(())
 }
@@ -859,15 +759,6 @@ mod tests {
         )?;
         assert_eq!(tr(&paths, "ru", "packEditor", &[]), "Редактор сборок ↗");
         Ok(())
-    }
-
-    #[test]
-    fn preserve_paths_reject_traversal() {
-        assert!(valid_preserve_path("saves/world"));
-        assert!(valid_preserve_path("Мои карты"));
-        for path in ["../outside", "/outside", "C:/outside", "a\\b", "a//b", ""] {
-            assert!(!valid_preserve_path(path), "{path}");
-        }
     }
 
     #[test]

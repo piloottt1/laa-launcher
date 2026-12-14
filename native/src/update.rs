@@ -1,15 +1,13 @@
 use crate::core::{self, Pack, Paths};
 use anyhow::{bail, Context, Result};
-use crc32fast::Hasher;
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zip::ZipArchive;
 
-type ConfigIndex = HashMap<String, (u64, u32)>;
 pub struct UpdateEvent {
     pub key: &'static str,
     pub args: Vec<(String, String)>,
@@ -71,7 +69,8 @@ fn download(pack: &Pack, path: &Path, status: &impl Fn(UpdateEvent)) -> Result<(
 
 pub fn cleanup_installed_downloads(
     paths: &Paths,
-    pack: &Pack,
+    id: &str,
+    version: &str,
     previous: Option<&str>,
 ) -> Result<()> {
     let safe = |value: &str| {
@@ -80,13 +79,13 @@ pub fn cleanup_installed_downloads(
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
     };
-    if !safe(&pack.id) || !safe(&pack.version) || previous.is_some_and(|v| !safe(v)) {
+    if !safe(id) || !safe(version) || previous.is_some_and(|v| !safe(v)) {
         bail!("invalidPackRecord");
     }
     let downloads = paths.data.join("downloads");
-    for version in std::iter::once(pack.version.as_str()).chain(previous) {
+    for version in std::iter::once(version).chain(previous) {
         for suffix in ["zip", "laahash", "part"] {
-            let file = downloads.join(format!("{}-{version}.{suffix}", pack.id));
+            let file = downloads.join(format!("{id}-{version}.{suffix}"));
             if fs::symlink_metadata(&file).is_ok_and(|meta| meta.file_type().is_file()) {
                 fs::remove_file(file)?;
             }
@@ -152,293 +151,6 @@ pub(crate) fn extract(archive: &Path, dest: &Path, status: &impl Fn(UpdateEvent)
     }
     Ok(())
 }
-fn archive_index(archive: &Path, prefix: &str) -> Option<ConfigIndex> {
-    let mut zip = ZipArchive::new(File::open(archive).ok()?).ok()?;
-    let mut index = ConfigIndex::new();
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i).ok()?;
-        if entry.name().starts_with(prefix) && !entry.is_dir() {
-            index.insert(entry.name().to_string(), (entry.size(), entry.crc32()));
-        }
-    }
-    Some(index)
-}
-fn previous_index(
-    state: &serde_json::Value,
-    archive: Option<&Path>,
-    field: &str,
-    prefix: &str,
-) -> Option<ConfigIndex> {
-    serde_json::from_value(state["baseline"][field].clone())
-        .ok()
-        .or_else(|| archive.and_then(|path| archive_index(path, prefix)))
-}
-fn crc(path: &Path) -> Result<u32> {
-    let mut file = File::open(path)?;
-    let mut hasher = Hasher::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher.finalize())
-}
-fn copy_tree(from: &Path, to: &Path) -> Result<()> {
-    if from
-        .symlink_metadata()
-        .is_ok_and(|meta| meta.file_type().is_symlink())
-    {
-        return Ok(());
-    }
-    if from.is_file() {
-        fs::create_dir_all(to.parent().unwrap())?;
-        fs::copy(from, to)?;
-        return Ok(());
-    }
-    if !from.is_dir() {
-        return Ok(());
-    }
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let src = entry.path();
-        if entry.file_type()?.is_symlink() {
-            continue;
-        }
-        copy_tree(&src, &to.join(entry.file_name()))?;
-    }
-    Ok(())
-}
-fn preserve(
-    previous: &Path,
-    next: &Path,
-    policy: &core::PreservePolicy,
-    config_index: Option<&ConfigIndex>,
-    mods_index: Option<&ConfigIndex>,
-) -> Result<()> {
-    let old = previous.join(".minecraft");
-    let new = next.join(".minecraft");
-    for name in &policy.paths {
-        let source = old.join(name);
-        if let (Ok(root), Ok(resolved)) = (old.canonicalize(), source.canonicalize()) {
-            if !resolved.starts_with(root) {
-                bail!("unsafePath");
-            }
-        }
-        copy_tree(&source, &new.join(name))?;
-    }
-    fn visit(dir: &Path, old: &Path, new: &Path, index: Option<&ConfigIndex>) -> Result<()> {
-        if !dir.exists() {
-            return Ok(());
-        }
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let src = entry.path();
-            if entry.file_type()?.is_symlink() {
-                continue;
-            }
-            if src.is_dir() {
-                visit(&src, old, new, index)?;
-                continue;
-            }
-            let rel = src.strip_prefix(old)?.to_string_lossy().replace('\\', "/");
-            if let Some((size, original_crc)) = index.and_then(|i| i.get(&rel)) {
-                if fs::metadata(&src)?.len() == *size && crc(&src)? == *original_crc {
-                    continue;
-                }
-            }
-            let target = new.join(src.strip_prefix(old)?);
-            fs::create_dir_all(target.parent().unwrap())?;
-            fs::copy(src, target)?;
-        }
-        Ok(())
-    }
-    if policy.modified_configs
-        && !old
-            .join("config")
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.file_type().is_symlink())
-    {
-        visit(&old.join("config"), previous, next, config_index)?;
-    }
-    // Retain jars that were added by the player, but let the new pack replace official mods.
-    if let Some(index) = mods_index.filter(|_| policy.added_mods) {
-        let mods = old.join("mods");
-        fn extras(dir: &Path, old: &Path, new: &Path, index: &ConfigIndex) -> Result<()> {
-            if !dir.exists() {
-                return Ok(());
-            }
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                if entry.file_type()?.is_symlink() {
-                    continue;
-                }
-                let src = entry.path();
-                if src.is_dir() {
-                    extras(&src, old, new, index)?;
-                    continue;
-                }
-                let relative = src.strip_prefix(old)?.to_string_lossy().replace('\\', "/");
-                if index.contains_key(&relative) {
-                    continue;
-                }
-                let target = new.join(src.strip_prefix(old)?);
-                if !target.exists() {
-                    fs::create_dir_all(target.parent().unwrap())?;
-                    fs::copy(src, target)?;
-                }
-            }
-            Ok(())
-        }
-        if !mods
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.file_type().is_symlink())
-        {
-            extras(&mods, previous, next, index)?;
-        }
-    }
-    Ok(())
-}
-pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Result<()> {
-    if let Some(info) = &pack.v3 {
-        return install_v3(pack, info, paths, status);
-    }
-    let downloads = paths.data.join("downloads");
-    let archive = downloads.join(format!("{}-{}.zip", pack.id, pack.version));
-    let current_state = core::pack_state(paths);
-    let previous_version = current_state[&pack.id]["version"].as_str();
-    let old_archive = current_state[&pack.id]["version"]
-        .as_str()
-        .map(|v| downloads.join(format!("{}-{v}.zip", pack.id)));
-    let target = paths.instance(pack);
-    let policy = pack.preserve.as_ref().context("invalidPackRecord")?;
-    let config_index = if policy.modified_configs {
-        previous_index(
-            &current_state[&pack.id],
-            old_archive.as_deref(),
-            "config",
-            ".minecraft/config/",
-        )
-    } else {
-        None
-    };
-    let mods_index = if policy.added_mods {
-        previous_index(
-            &current_state[&pack.id],
-            old_archive.as_deref(),
-            "mods",
-            ".minecraft/mods/",
-        )
-    } else {
-        None
-    };
-    if target.exists()
-        && ((policy.modified_configs && config_index.is_none())
-            || (policy.added_mods && mods_index.is_none()))
-    {
-        bail!("missingPackBaseline");
-    }
-    status(UpdateEvent::new(
-        "downloading",
-        &[("pack", pack.name.clone())],
-    ));
-    download(pack, &archive, &status)?;
-    let baseline = json!({
-        "config": archive_index(&archive, ".minecraft/config/").context("invalidPackArchive")?,
-        "mods": archive_index(&archive, ".minecraft/mods/").context("invalidPackArchive")?,
-    });
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-    let stage = paths
-        .data
-        .join("staging")
-        .join(format!("{}-{now}", pack.id));
-    let backup = paths
-        .data
-        .join("backups")
-        .join(format!("{}-{now}", pack.id));
-    fs::create_dir_all(target.parent().unwrap())?;
-    if !target.exists() {
-        // On Windows a freshly extracted directory can still be held open by
-        // an antivirus scanner. Extracting into its final location avoids a
-        // rename that would fail with AccessDenied after a complete download.
-        status(UpdateEvent::new("extracting", &[]));
-        let result = (|| -> Result<()> {
-            extract(&archive, &target, &status)?;
-            if !target.join("mmc-pack.json").exists() || !target.join("instance.cfg").exists() {
-                bail!("invalidPackArchive");
-            }
-            let mut state = core::pack_state(paths);
-            state[&pack.id] = json!({"version": pack.version, "instanceId": pack.instance_id, "updatedAt": now.to_string(), "baseline": baseline});
-            core::save_pack_state(paths, &state)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_dir_all(&target);
-        }
-        result?;
-        if let Err(error) = cleanup_installed_downloads(paths, pack, previous_version) {
-            eprintln!("LAA pack download cleanup: {error:#}");
-        }
-        status(UpdateEvent::new(
-            "packReady",
-            &[("pack", pack.name.clone())],
-        ));
-        return Ok(());
-    }
-    fs::create_dir_all(stage.parent().unwrap())?;
-    status(UpdateEvent::new("extracting", &[]));
-    if let Err(error) = extract(&archive, &stage, &status) {
-        let _ = fs::remove_dir_all(&stage);
-        return Err(error);
-    }
-    if !stage.join("mmc-pack.json").exists() || !stage.join("instance.cfg").exists() {
-        let _ = fs::remove_dir_all(stage);
-        bail!("invalidPackArchive");
-    }
-    let moved_old = target.exists();
-    if moved_old {
-        fs::create_dir_all(backup.parent().unwrap())?;
-        fs::rename(&target, &backup)?;
-    }
-    let result = (|| -> Result<()> {
-        fs::rename(&stage, &target)?;
-        if moved_old {
-            status(UpdateEvent::new("copyingSettings", &[]));
-            preserve(
-                &backup,
-                &target,
-                policy,
-                config_index.as_ref(),
-                mods_index.as_ref(),
-            )?;
-        }
-        let mut state = core::pack_state(paths);
-        state[&pack.id] = json!({"version": pack.version, "instanceId": pack.instance_id, "updatedAt": now.to_string(), "baseline": baseline});
-        core::save_pack_state(paths, &state)?;
-        Ok(())
-    })();
-    if let Err(error) = result {
-        if moved_old && backup.exists() {
-            if target.exists() {
-                let _ = fs::rename(&target, stage.with_extension("failed"));
-            }
-            let _ = fs::rename(backup, target);
-        }
-        return Err(error);
-    }
-    if let Err(error) = cleanup_installed_downloads(paths, pack, previous_version) {
-        eprintln!("LAA pack download cleanup: {error:#}");
-    }
-    status(UpdateEvent::new(
-        "packReady",
-        &[("pack", pack.name.clone())],
-    ));
-    Ok(())
-}
-
 fn walk_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     if !dir.exists() {
         return Ok(());
@@ -531,12 +243,8 @@ fn reconcile_v3(
     Ok(changes)
 }
 
-fn install_v3(
-    pack: &Pack,
-    info: &crate::format_v3::V3Pack,
-    paths: &Paths,
-    status: impl Fn(UpdateEvent),
-) -> Result<()> {
+pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Result<()> {
+    let info = &pack.v3;
     let downloads = paths.data.join("downloads");
     let archive = downloads.join(format!("{}-{}.zip", pack.id, pack.version));
     let current_state = core::pack_state(paths);
@@ -659,7 +367,7 @@ fn install_v3(
         let _ = fs::remove_dir_all(&stage);
     }
     result?;
-    if let Err(error) = cleanup_installed_downloads(paths, pack, old_version) {
+    if let Err(error) = cleanup_installed_downloads(paths, &pack.id, &pack.version, old_version) {
         eprintln!("LAA pack download cleanup: {error:#}");
     }
     status(UpdateEvent::new(
@@ -672,7 +380,6 @@ fn install_v3(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
     #[test]
     fn successful_install_cleans_only_its_downloads() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -692,11 +399,7 @@ mod tests {
         ] {
             fs::write(downloads.join(name), name)?;
         }
-        let pack: Pack = serde_json::from_value(json!({
-            "id":"gtnh", "instanceId":"GTNH", "name":"GTNH", "version":"2.9.1",
-            "server":"", "url":"https://example.com/gtnh.zip", "sha256":"0".repeat(64)
-        }))?;
-        cleanup_installed_downloads(&paths, &pack, Some("2.9.0"))?;
+        cleanup_installed_downloads(&paths, "gtnh", "2.9.1", Some("2.9.0"))?;
         assert!(downloads.is_dir());
         assert!(downloads.join("another-2.9.1.zip").is_file());
         assert!(downloads.join("notes.txt").is_file());
@@ -759,150 +462,6 @@ mod tests {
         assert!(!next.join(".minecraft/mods/deleted.jar").exists());
         assert_eq!(fs::read(next.join("mmc-pack.json"))?, b"new metadata");
         assert!(report.iter().any(|v| v["action"] == "player-wins-conflict"));
-        Ok(())
-    }
-    #[test]
-    fn keeps_player_config_and_added_mods_without_replacing_pack_mods() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let old_zip = temp.path().join("old.zip");
-        let mut zip = zip::ZipWriter::new(File::create(&old_zip)?);
-        zip.start_file(
-            ".minecraft/config/player.cfg",
-            zip::write::SimpleFileOptions::default(),
-        )?;
-        zip.write_all(b"default")?;
-        zip.start_file(
-            ".minecraft/config/untouched.cfg",
-            zip::write::SimpleFileOptions::default(),
-        )?;
-        zip.write_all(b"old-default")?;
-        zip.start_file(
-            ".minecraft/mods/official.jar",
-            zip::write::SimpleFileOptions::default(),
-        )?;
-        zip.write_all(b"official-old")?;
-        zip.start_file(
-            ".minecraft/mods/removed.jar",
-            zip::write::SimpleFileOptions::default(),
-        )?;
-        zip.write_all(b"removed-old")?;
-        zip.finish()?;
-        let previous = temp.path().join("previous");
-        let next = temp.path().join("next");
-        fs::create_dir_all(previous.join(".minecraft/config"))?;
-        fs::create_dir_all(previous.join(".minecraft/mods"))?;
-        fs::create_dir_all(next.join(".minecraft/mods"))?;
-        fs::create_dir_all(previous.join(".minecraft/saves/world"))?;
-        fs::write(previous.join(".minecraft/saves/world/level.dat"), "world")?;
-        fs::write(previous.join(".minecraft/servers.dat"), "servers")?;
-        fs::write(previous.join(".minecraft/options.txt"), "settings")?;
-        fs::write(previous.join(".minecraft/optionsof.txt"), "not-listed")?;
-        fs::write(previous.join(".minecraft/config/player.cfg"), "changed")?;
-        fs::write(
-            previous.join(".minecraft/config/untouched.cfg"),
-            "old-default",
-        )?;
-        fs::write(previous.join(".minecraft/config/added.cfg"), "custom")?;
-        fs::write(previous.join(".minecraft/mods/custom.jar"), "custom")?;
-        fs::write(previous.join(".minecraft/mods/removed.jar"), "removed-old")?;
-        fs::write(
-            previous.join(".minecraft/mods/official.jar"),
-            "official-old",
-        )?;
-        fs::write(next.join(".minecraft/mods/official.jar"), "official-new")?;
-        fs::write(next.join(".minecraft/mods/new.jar"), "new-mod")?;
-        fs::create_dir_all(next.join(".minecraft/config"))?;
-        fs::write(next.join(".minecraft/config/untouched.cfg"), "new-default")?;
-        let config_index = archive_index(&old_zip, ".minecraft/config/");
-        let mods_index = archive_index(&old_zip, ".minecraft/mods/");
-        let policy = core::PreservePolicy {
-            paths: vec!["saves".into(), "servers.dat".into(), "options.txt".into()],
-            modified_configs: true,
-            added_mods: true,
-        };
-        preserve(
-            &previous,
-            &next,
-            &policy,
-            config_index.as_ref(),
-            mods_index.as_ref(),
-        )?;
-        assert_eq!(
-            fs::read_to_string(next.join(".minecraft/config/player.cfg"))?,
-            "changed"
-        );
-        assert_eq!(
-            fs::read_to_string(next.join(".minecraft/config/untouched.cfg"))?,
-            "new-default"
-        );
-        assert_eq!(
-            fs::read_to_string(next.join(".minecraft/config/added.cfg"))?,
-            "custom"
-        );
-        assert_eq!(
-            fs::read_to_string(next.join(".minecraft/mods/custom.jar"))?,
-            "custom"
-        );
-        assert_eq!(
-            fs::read_to_string(next.join(".minecraft/mods/official.jar"))?,
-            "official-new"
-        );
-        assert_eq!(
-            fs::read_to_string(next.join(".minecraft/mods/new.jar"))?,
-            "new-mod"
-        );
-        assert!(!next.join(".minecraft/mods/removed.jar").exists());
-        assert_eq!(
-            fs::read_to_string(next.join(".minecraft/saves/world/level.dat"))?,
-            "world"
-        );
-        assert_eq!(
-            fs::read_to_string(next.join(".minecraft/servers.dat"))?,
-            "servers"
-        );
-        assert_eq!(
-            fs::read_to_string(next.join(".minecraft/options.txt"))?,
-            "settings"
-        );
-        assert!(!next.join(".minecraft/optionsof.txt").exists());
-        Ok(())
-    }
-
-    #[test]
-    fn compares_with_saved_baseline_when_old_archive_was_deleted() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let old_zip = temp.path().join("old.zip");
-        let mut zip = zip::ZipWriter::new(File::create(&old_zip)?);
-        zip.start_file(
-            ".minecraft/mods/official.jar",
-            zip::write::SimpleFileOptions::default(),
-        )?;
-        zip.write_all(b"official")?;
-        zip.finish()?;
-        let original = archive_index(&old_zip, ".minecraft/mods/").unwrap();
-        let state = json!({"baseline": {"mods": original}});
-        fs::remove_file(&old_zip)?;
-        let loaded = previous_index(&state, Some(&old_zip), "mods", ".minecraft/mods/").unwrap();
-        assert!(loaded.contains_key(".minecraft/mods/official.jar"));
-        Ok(())
-    }
-
-    #[test]
-    fn policy_can_disable_all_preservation() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let old = temp.path().join("old");
-        let new = temp.path().join("new");
-        fs::create_dir_all(old.join(".minecraft/saves"))?;
-        fs::write(old.join(".minecraft/saves/world.dat"), "world")?;
-        fs::write(old.join(".minecraft/options.txt"), "settings")?;
-        let policy = core::PreservePolicy {
-            paths: vec![],
-            modified_configs: false,
-            added_mods: false,
-        };
-        preserve(&old, &new, &policy, None, None)?;
-        assert!(!new.join(".minecraft/saves/world.dat").exists());
-        assert!(!new.join(".minecraft/options.txt").exists());
         Ok(())
     }
 }

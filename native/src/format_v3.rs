@@ -1,4 +1,4 @@
-use crate::core::{AppConfig, Artifact, Catalog, Pack, Paths};
+use crate::core::{AppConfig, Catalog, Pack, Paths};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -225,19 +225,10 @@ fn validate_profile(
         bail!("invalidPackProfile");
     }
     let mut scene_ids = HashSet::new();
-    let mut assigned_versions = HashSet::new();
     for scene in scenes {
         let scene_id = scene["id"].as_str().context("invalidPackProfile")?;
         if scene_id.is_empty() || !scene_ids.insert(scene_id) {
             bail!("invalidPackProfile");
-        }
-        if let Some(versions) = scene["versions"].as_array() {
-            for version in versions {
-                let version = version.as_str().context("invalidPackProfile")?;
-                if version.is_empty() || !assigned_versions.insert(version) {
-                    bail!("invalidPackProfile");
-                }
-            }
         }
         let mut layer_ids = HashSet::new();
         let layers = scene["layers"].as_array().context("invalidPackProfile")?;
@@ -329,12 +320,13 @@ pub fn validate(pack: &Pack, info: &V3Pack) -> Result<()> {
 }
 
 pub fn load(index: &Value, paths: &Paths, config: &AppConfig) -> Result<Catalog> {
+    if index["schema"] != 3 {
+        bail!("invalidCatalog");
+    }
     let entries = index["packs"].as_array().context("catalogMissingPacks")?;
     if entries.len() > 100 {
         bail!("catalogTooLarge");
     }
-    let launcher: Artifact =
-        serde_json::from_value(read_json(&config.sibling_url("launcher.json")?)?)?;
     let mut packs = Vec::new();
     for entry in entries {
         let id = entry["id"].as_str().context("packIdMissing")?;
@@ -408,18 +400,13 @@ pub fn load(index: &Value, paths: &Paths, config: &AppConfig) -> Result<Catalog>
                 .and_then(|v| v.get(&profile.name_key))
                 .cloned()
                 .unwrap_or(name.clone()),
-            subtitle: name.to_uppercase(),
-            description: String::new(),
             version: manifest.version,
             server: profile.server,
             java: Some(profile.java),
             url: manifest.archive.url,
             sha256: manifest.archive.sha256,
             size: Some(manifest.archive.size),
-            splashes: Vec::new(),
-            splashes_en: Vec::new(),
-            preserve: None,
-            v3: Some(V3Pack {
+            v3: V3Pack {
                 name_key: profile.name_key,
                 profile: manifest.profile,
                 snapshots: manifest.snapshots,
@@ -428,16 +415,12 @@ pub fn load(index: &Value, paths: &Paths, config: &AppConfig) -> Result<Catalog>
                 appearance: profile.appearance,
                 translations,
                 default_language: profile.default_language,
-            }),
+            },
         };
-        validate(&pack, pack.v3.as_ref().unwrap())?;
+        validate(&pack, &pack.v3)?;
         packs.push(pack);
     }
-    Ok(Catalog {
-        schema: 1,
-        launcher,
-        packs,
-    })
+    Ok(Catalog { packs })
 }
 
 pub fn snapshot_archive(path: &Path) -> Result<HashMap<String, String>> {

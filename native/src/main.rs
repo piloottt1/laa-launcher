@@ -283,20 +283,6 @@ fn report_error(ui: &slint::Weak<AppWindow>, paths: &Paths, english: &AtomicBool
         }
     });
 }
-fn splash(pack: &Pack, english: bool) -> String {
-    let list = if english && !pack.splashes_en.is_empty() {
-        &pack.splashes_en
-    } else {
-        &pack.splashes
-    };
-    let index = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as usize;
-    list.get(index % list.len().max(1))
-        .cloned()
-        .unwrap_or_else(|| pack.name.clone())
-}
 fn random_seed() -> i32 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -372,13 +358,7 @@ fn template_values(
     ])
 }
 fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, _frame_tick: u64) {
-    let Some(info) = &pack.v3 else {
-        media::clear();
-        ui.set_custom_card(false);
-        ui.set_has_media(false);
-        ui.set_card_layers(ModelRc::new(VecModel::from(Vec::<CardLayer>::new())));
-        return;
-    };
+    let info = &pack.v3;
     let language = if ui.get_english() { "en" } else { "ru" };
     let strings = info
         .translations
@@ -424,17 +404,7 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, _frame_tick: u64) {
     }
     let mut layers = Vec::new();
     let mut has_media = false;
-    let scenes = info.appearance["scenes"].as_array();
-    let scene = scenes
-        .and_then(|list| {
-            list.iter().find(|scene| {
-                scene["versions"].as_array().is_some_and(|versions| {
-                    versions.iter().any(|v| v.as_str() == Some(&pack.version))
-                })
-            })
-        })
-        .or_else(|| scenes.and_then(|list| list.iter().find(|scene| scene["id"] == "home")))
-        .or_else(|| scenes.and_then(|list| list.first()));
+    let scene = appearance::home_scene(&info.appearance);
     for scene in scene.into_iter() {
         for layer in scene["layers"].as_array().into_iter().flatten() {
             let Some(rect) = layer["rect"].as_array().filter(|r| r.len() == 4) else {
@@ -472,6 +442,7 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, _frame_tick: u64) {
                         ui.get_accent_soft_color(),
                         strings.unwrap_or(&std::collections::HashMap::new()),
                         &values,
+                        &info.appearance["splashWeights"],
                         ui.get_random_seed() as u64,
                         |asset| {
                             archive
@@ -552,19 +523,14 @@ fn pack_views(paths: &Paths, packs: &[Pack], english: bool) -> Vec<PackView> {
         .map(|p| {
             let installed = crate::core::installed_version(paths, p);
             let name =
-                p.v3.as_ref()
-                    .and_then(|info| {
-                        info.translations
-                            .get(if english { "en" } else { "ru" })
-                            .and_then(|strings| strings.get(&info.name_key))
-                            .cloned()
-                    })
+                p.v3.translations
+                    .get(if english { "en" } else { "ru" })
+                    .and_then(|strings| strings.get(&p.v3.name_key))
+                    .cloned()
                     .unwrap_or_else(|| p.name.clone());
             PackView {
                 id: p.id.clone().into(),
                 name: name.into(),
-                subtitle: p.subtitle.clone().into(),
-                description: p.description.clone().into(),
                 version: p.version.clone().into(),
                 installed_version: installed.clone().unwrap_or_default().into(),
                 installed: installed.is_some(),
@@ -585,7 +551,6 @@ fn present_catalog(ui: &slint::Weak<AppWindow>, paths: &Paths, catalog: &Catalog
                 .or_else(|| packs.first())
             {
                 ui.set_random_seed(random_seed());
-                ui.set_splash(splash(pack, ui.get_english()).into());
                 apply_accent(&ui, &paths, pack);
                 update_card(&ui, &paths, pack, 0);
             }
@@ -978,9 +943,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if core::installed_version(&paths, pack).as_deref()
                                 == Some(pack.version.as_str())
                             {
-                                if let Err(error) =
-                                    update::cleanup_installed_downloads(&paths, pack, None)
-                                {
+                                if let Err(error) = update::cleanup_installed_downloads(
+                                    &paths,
+                                    &pack.id,
+                                    &pack.version,
+                                    None,
+                                ) {
                                     eprintln!("LAA pack download cleanup: {error:#}");
                                 }
                             }
@@ -1045,7 +1013,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .as_ref()
                     .and_then(|c| c.packs.get(ui.get_selected_index() as usize))
                 {
-                    ui.set_splash(splash(pack, ui.get_english()).into());
                     update_card(&ui, &paths, pack, 0);
                 }
                 if let Some(catalog) = catalog_ref.lock().unwrap().as_ref() {
@@ -1066,7 +1033,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(c) = catalog_ref.lock().unwrap().as_ref() {
                 if let Some(pack) = c.packs.get(index as usize) {
                     if let Some(ui) = weak.upgrade() {
-                        ui.set_splash(splash(pack, ui.get_english()).into());
                         apply_accent(&ui, &paths, pack);
                         ui.set_random_seed(random_seed());
                         update_card(&ui, &paths, pack, 0);

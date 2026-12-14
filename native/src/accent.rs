@@ -77,11 +77,7 @@ pub fn color(pack: &Pack, choice: &str) -> Color {
     if let Some(color) = parse(choice) {
         return color;
     }
-    let hex = pack
-        .v3
-        .as_ref()
-        .map(|info| info.accent_color.as_str())
-        .unwrap_or("#0b7229");
+    let hex = &pack.v3.accent_color;
     if hex.eq_ignore_ascii_case("#00bf13") {
         return Color::from_rgb_u8(11, 114, 41);
     }

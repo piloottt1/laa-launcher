@@ -2,7 +2,7 @@ import { VideoControls } from "video-controls.slint";
 import "assets/Manrope.ttf";
 import "assets/Unbounded.ttf";
 
-export struct PackView { id: string, name: string, subtitle: string, description: string, version: string, installed-version: string, installed: bool }
+export struct PackView { id: string, name: string, version: string, installed-version: string, installed: bool }
 export struct CardLayer { picture: image, x: float, y: float, w: float, h: float, opacity: float, video-key: string, player: bool, paused: bool, muted: bool, position: float, duration: float }
 export struct AccentPreset { hex: string, color: color }
 export struct Texts {
@@ -70,7 +70,6 @@ export component AppWindow inherits Window {
     in-out property <bool> english: false;
     in-out property <bool> settings-open: false;
     in-out property <bool> nickname-invalid: false;
-    in property <string> splash: "";
     in property <color> accent-color: #0b7229;
     in property <image> themed-icon: @image-url("assets/laa-icon.png");
     in property <color> accent-soft-color: #b8ed85;
@@ -204,12 +203,12 @@ export component AppWindow inherits Window {
         Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px * root.k; opacity: 0.22; background: @linear-gradient(90deg, transparent 0%, root.accent-soft-color 25%, root.accent-soft-color 75%, transparent 100%); }
 
         if !root.custom-card: Rectangle { x: 43px * root.k; y: 66px * root.k; width: 23px * root.k; height: 1px * root.k; background: root.accent-soft-color; }
-        header-label := Text { visible: !root.custom-card; x: 77px * root.k; y: 49px * root.k; height: 36px * root.k; text: packs.length > selected-index ? packs[selected-index].subtitle.to-uppercase() : "LAA"; color: root.accent-soft-color; font-size: 10px * root.k; letter-spacing: 1.7px * root.k; font-weight: 800; vertical-alignment: center; }
+        header-label := Text { visible: !root.custom-card; x: 77px * root.k; y: 49px * root.k; height: 36px * root.k; text: packs.length > selected-index ? packs[selected-index].name.to-uppercase() : "LAA"; color: root.accent-soft-color; font-size: 10px * root.k; letter-spacing: 1.7px * root.k; font-weight: 800; vertical-alignment: center; }
         if !root.custom-card: Rectangle { x: header-label.x + header-label.width + 15px * root.k; y: 49px * root.k; width: badge-text.width + 28px * root.k; height: 36px * root.k; border-radius: 18px * root.k; border-width: 1px * root.k; border-color: root.accent-is-default ? #6a9670 : root.accent-color.brighter(35%); background: root.accent-color.darker(70%);
             badge-text := Text { x: 14px * root.k; y: 0px; height: parent.height; text: packs.length > selected-index ? tr.pack-version + " " + packs[selected-index].version : ""; color: white; font-size: 10px * root.k; font-weight: 800; vertical-alignment: center; }
         }
         if !root.custom-card: Rectangle { x: 43px * root.k; y: 96px * root.k; width: parent.width - 86px * root.k; height: 180px * root.k; background: transparent;
-            Text { x: 0px; y: 0px; width: parent.width; height: parent.height; text: splash; color: white; font-family: "Unbounded"; font-size: 47px * root.k; font-weight: 600; letter-spacing: -3.5px * root.k; wrap: word-wrap; horizontal-alignment: left; vertical-alignment: center; }
+            Text { x: 0px; y: 0px; width: parent.width; height: parent.height; text: packs.length > selected-index ? packs[selected-index].name : ""; color: white; font-family: "Unbounded"; font-size: 47px * root.k; font-weight: 600; letter-spacing: -3.5px * root.k; wrap: word-wrap; horizontal-alignment: left; vertical-alignment: center; }
         }
         for layer in root.card-layers: Rectangle {
             x: parent.width * layer.x; y: parent.height * layer.y;
