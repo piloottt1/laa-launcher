@@ -20,13 +20,7 @@ pub fn language(data: &Path) -> &'static str {
 }
 
 fn config_dir(data: &Path) -> Option<PathBuf> {
-    let root = data.parent()?;
-    let packaged = root.join("config");
-    if packaged.is_dir() {
-        Some(packaged)
-    } else {
-        Some(root.join("native/config"))
-    }
+    Some(data.parent()?.join("config"))
 }
 
 fn strings(data: &Path, lang: &str) -> Value {

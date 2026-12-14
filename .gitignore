@@ -14,5 +14,5 @@ icon-preview.png
 .env
 .env.local
 .env.*.local
-native/target/
+/target/
 __pycache__/

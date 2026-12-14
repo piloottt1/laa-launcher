@@ -10,7 +10,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-NATIVE = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}[platform.system()]
 ARCH = {"AMD64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine()]
 SUFFIX = ".exe" if PLATFORM == "windows" else ""
@@ -24,9 +24,9 @@ def main():
     if not (vendor / "pinecone").is_dir():
         parser.error("vendor-root must contain a pinecone directory")
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / ("cargo.exe" if PLATFORM == "windows" else "cargo"))
-    subprocess.run([cargo, "build", "--release", "--locked", "--workspace", "--manifest-path", str(NATIVE / "Cargo.toml")], check=True)
-    target = Path(os.environ.get("CARGO_TARGET_DIR", NATIVE / "target")).resolve()
-    version = __import__("tomllib").loads((NATIVE / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    subprocess.run([cargo, "build", "--release", "--locked", "--workspace", "--manifest-path", str(ROOT / "Cargo.toml")], check=True)
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+    version = __import__("tomllib").loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"LAA-Launcher-v{version}-{PLATFORM}-{ARCH}.zip"
@@ -37,10 +37,10 @@ def main():
             parser.error(f"missing built binary: {binary}")
         files.append((binary, binary.name if name == "laa-launcher" else f"bin/{binary.name}"))
     sources = [
-        (NATIVE / "config", "config"),
-        (NATIVE / "LICENSE", ""),
-        (NATIVE / "third-party" / "ffmpeg.txt", "licenses"),
-        (NATIVE / "third-party" / "fonts", "licenses/fonts"),
+        (ROOT / "config", "config"),
+        (ROOT / "LICENSE", ""),
+        (ROOT / "third-party" / "ffmpeg.txt", "licenses"),
+        (ROOT / "third-party" / "fonts", "licenses/fonts"),
         (vendor / "pinecone", "bin/pinecone"),
     ]
     for source, prefix in sources:

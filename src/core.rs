@@ -203,12 +203,7 @@ impl Paths {
         self.data.join("mc")
     }
     pub fn config_dir(&self) -> PathBuf {
-        let bundled = self.root.join("config");
-        if bundled.is_dir() {
-            bundled
-        } else {
-            self.root.join("native/config")
-        }
+        self.root.join("config")
     }
     pub fn discover() -> Result<Self> {
         let exe = std::env::current_exe()?;
@@ -219,9 +214,6 @@ impl Paths {
             if root.ends_with("debug") || root.ends_with("release") {
                 if root.parent().is_some_and(|p| p.ends_with("target")) {
                     root = root.parent().unwrap().parent().unwrap().to_path_buf();
-                    if root.ends_with("native") {
-                        root = root.parent().unwrap().to_path_buf();
-                    }
                 }
             }
         }
