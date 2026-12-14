@@ -1,10 +1,21 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
+pub const DEFAULT_SPLASH_WEIGHT: u64 = 100;
+pub const MAX_SPLASH_WEIGHT: u64 = 1_000_000;
+
+pub fn splash_weight(weights: &serde_json::Value, key: &str) -> u64 {
+    weights[key]
+        .as_u64()
+        .filter(|weight| (1..=MAX_SPLASH_WEIGHT).contains(weight))
+        .unwrap_or(DEFAULT_SPLASH_WEIGHT)
+}
+
 pub fn render(
     input: &str,
     strings: &HashMap<String, String>,
     values: &HashMap<&str, String>,
+    weights: &serde_json::Value,
     seed: u64,
 ) -> String {
     let mut current = input.to_owned();
@@ -27,15 +38,23 @@ pub fn render(
                     .filter(|key| key.starts_with(prefix) && key.len() > prefix.len())
                     .collect::<Vec<_>>();
                 choices.sort();
-                if choices.is_empty() {
+                let total: u64 = choices.iter().map(|key| splash_weight(weights, key)).sum();
+                if total == 0 {
                     None
                 } else {
                     let mut hasher = std::collections::hash_map::DefaultHasher::new();
                     seed.hash(&mut hasher);
                     prefix.hash(&mut hasher);
-                    strings
-                        .get(choices[(hasher.finish() as usize) % choices.len()])
-                        .cloned()
+                    let mut roll = hasher.finish() % total;
+                    choices.into_iter().find_map(|key| {
+                        let weight = splash_weight(weights, key);
+                        if roll < weight {
+                            strings.get(key).cloned()
+                        } else {
+                            roll -= weight;
+                            None
+                        }
+                    })
                 }
             } else {
                 values.get(token).cloned()
@@ -50,7 +69,11 @@ pub fn render(
         }
         output.push_str(rest);
         if output.len() > 8192 {
-            output.truncate(8192);
+            let mut boundary = 8192;
+            while !output.is_char_boundary(boundary) {
+                boundary -= 1;
+            }
+            output.truncate(boundary);
         }
         current = output;
         if !changed {
@@ -71,10 +94,42 @@ mod tests {
         ]);
         let values = HashMap::from([("version", "2.9.1".into()), ("server", "host:25565".into())]);
         assert_eq!(
-            render("IP: {server}", &strings, &values, 1),
+            render(
+                "IP: {server}",
+                &strings,
+                &values,
+                &serde_json::Value::Null,
+                1
+            ),
             "IP: host:25565"
         );
-        let result = render("{random:splash}", &strings, &values, 1);
+        let result = render(
+            "{random:splash}",
+            &strings,
+            &values,
+            &serde_json::Value::Null,
+            1,
+        );
         assert!(result == "Привет, 2.9.1!" || result == "Снова здесь");
+    }
+    #[test]
+    fn low_weight_makes_a_splash_rare_in_a_stable_draw() {
+        let strings = HashMap::from([
+            ("splash1".into(), "common".into()),
+            ("splash2".into(), "rare".into()),
+        ]);
+        let weights = serde_json::json!({"splash2": 1});
+        let rare = (0..10_000)
+            .filter(|seed| {
+                render(
+                    "{random:splash}",
+                    &strings,
+                    &HashMap::new(),
+                    &weights,
+                    *seed,
+                ) == "rare"
+            })
+            .count();
+        assert!((60..145).contains(&rare), "{rare}");
     }
 }

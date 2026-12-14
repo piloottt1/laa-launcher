@@ -25,7 +25,6 @@
 | --- | --- |
 | [`native/`](native/) | Актуальный лаунчер, редактор сборок и помощник обновления на Rust и Slint. |
 | [`native/docs/pack-format-v3.md`](native/docs/pack-format-v3.md) | Формат каталога, профиля оформления и обновлений сборок. |
-| [`old/`](old/) | Предыдущий веб-интерфейс на Electron и React. Он оставлен для истории и сравнения дизайна. |
 
 Каталог сборок, переводы и файлы для скачивания находятся в отдельном репозитории [laa-packs](https://github.com/piloottt1/laa-packs). Код PineconeMC поддерживается в [laa-pinecone](https://github.com/piloottt1/laa-pinecone).
 

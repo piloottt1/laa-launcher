@@ -2370,13 +2370,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "laa-launcher-native"
-version = "0.3.25"
+name = "laa-launcher"
+version = "0.3.26"
 dependencies = [
  "anyhow",
  "arboard",
  "base64 0.22.1",
- "crc32fast",
  "flate2",
  "md5",
  "raw-window-handle",
@@ -2400,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "laa-pack-editor"
-version = "0.3.25"
+version = "0.3.26"
 dependencies = [
  "anyhow",
  "arboard",

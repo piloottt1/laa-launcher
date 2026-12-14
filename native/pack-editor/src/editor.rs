@@ -1,9 +1,7 @@
 use crate::appearance;
 use crate::logo;
 use crate::theme;
-use crate::{
-    EditorAssetView, EditorLayerView, EditorSceneView, EditorTranslationView, EditorWindow,
-};
+use crate::{EditorAssetView, EditorLayerView, EditorTranslationView, EditorWindow};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -163,7 +161,6 @@ struct Snapshot {
     profile: Value,
     ru: Value,
     en: Value,
-    active_scene: usize,
     accent: String,
     java: String,
     server: String,
@@ -178,7 +175,6 @@ impl Snapshot {
             profile: project.profile.clone(),
             ru: project.ru.clone(),
             en: project.en.clone(),
-            active_scene: project.active_scene,
             accent: ui.get_accent_input().to_string(),
             java: ui.get_java_input().to_string(),
             server: ui.get_server_input().to_string(),
@@ -202,9 +198,6 @@ impl Snapshot {
         project.profile = self.profile.clone();
         project.ru = self.ru.clone();
         project.en = self.en.clone();
-        project.active_scene = self
-            .active_scene
-            .min(project.scenes().len().saturating_sub(1));
         project.imported_assets = self.imported_assets.clone();
         project.deleted_assets = self.deleted_assets.clone();
         project.created_dirs = self.created_dirs.clone();
@@ -311,12 +304,14 @@ impl Project {
         let ru = serde_json::from_slice(&fs::read(root.join("lang/ru.json"))?)?;
         let en = serde_json::from_slice(&fs::read(root.join("lang/en.json"))?)?;
         let base_assets = asset_names(&root.join("assets"));
+        let active_scene =
+            appearance::home_scene_index(profile["appearance"]["scenes"].as_array().unwrap());
         Ok(Self {
             root,
             profile,
             ru,
             en,
-            active_scene: 0,
+            active_scene,
             preview_seed: 1,
             base_assets,
             created_assets: HashSet::new(),
@@ -363,6 +358,11 @@ impl Project {
         })
     }
     fn save(&mut self) -> Result<()> {
+        for scene in self.scenes_mut() {
+            if let Some(scene) = scene.as_object_mut() {
+                scene.remove("versions");
+            }
+        }
         if self
             .deleted_assets
             .iter()
@@ -729,13 +729,7 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
             };
             let kind = layer["type"].as_str().unwrap_or("svg");
             let values = std::collections::HashMap::from([
-                (
-                    "version",
-                    project.scenes()[project.active_scene]["versions"][0]
-                        .as_str()
-                        .unwrap_or("2.9.1")
-                        .to_owned(),
-                ),
+                ("version", "…".to_owned()),
                 (
                     "server",
                     project.profile["server"].as_str().unwrap_or("").to_owned(),
@@ -778,6 +772,7 @@ fn refresh_preview(ui: &EditorWindow, project: &Project) {
                         appearance::soft_color(ui.get_preview_accent()),
                         &translations,
                         &values,
+                        &project.profile["appearance"]["splashWeights"],
                         project.preview_seed,
                     )
                 })
@@ -927,37 +922,6 @@ fn refresh_layer_fields(
 }
 
 fn refresh(ui: &EditorWindow, project: &Project, selected: i32, draft: &Rc<RefCell<Vec<String>>>) {
-    let scene_views = project
-        .scenes()
-        .iter()
-        .map(|scene| EditorSceneView {
-            id: scene["id"].as_str().unwrap_or("").into(),
-            versions: scene["versions"]
-                .as_array()
-                .map(|v| {
-                    v.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_else(|| crate::i18n::message("all_versions"))
-                .into(),
-        })
-        .collect::<Vec<_>>();
-    ui.set_scenes(ModelRc::new(VecModel::from(scene_views)));
-    ui.set_selected_scene(project.active_scene as i32);
-    ui.set_scene_versions(
-        project.scenes()[project.active_scene]["versions"]
-            .as_array()
-            .map(|v| {
-                v.iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_default()
-            .into(),
-    );
     refresh_assets(ui, project);
     refresh_translations(ui, project, ui.get_selected_translation());
     refresh_preview(ui, project);
@@ -972,6 +936,16 @@ fn translation_keys(project: &Project) -> Vec<String> {
         .unwrap_or_default();
     keys.sort();
     keys
+}
+
+fn set_splash_fields(ui: &EditorWindow, project: &Project, key: &str) {
+    ui.set_splash_selected(key.starts_with("splash") && key.len() > "splash".len());
+    ui.set_splash_weight(
+        crate::template::splash_weight(&project.profile["appearance"]["splashWeights"], key)
+            .to_string()
+            .into(),
+    );
+    ui.set_splash_weight_invalid(false);
 }
 
 fn refresh_translations(ui: &EditorWindow, project: &Project, selected: i32) {
@@ -989,10 +963,12 @@ fn refresh_translations(ui: &EditorWindow, project: &Project, selected: i32) {
     ui.set_selected_translation(selected);
     if let Some(key) = keys.get(selected as usize) {
         ui.set_translation_key(key.as_str().into());
+        set_splash_fields(ui, project, key);
         ui.set_translation_ru(project.ru[key].as_str().unwrap_or("").into());
         ui.set_translation_en(project.en[key].as_str().unwrap_or("").into());
     } else {
         ui.set_translation_key("".into());
+        ui.set_splash_selected(false);
         ui.set_translation_ru("".into());
         ui.set_translation_en("".into());
     }
@@ -1540,54 +1516,30 @@ pub fn run(root: PathBuf) -> Result<()> {
     ))));
     {
         let project = project.clone();
-        let draft = draft.clone();
         let weak = ui.as_weak();
-        ui.on_select_scene(move |index| {
-            if let Some(ui) = weak.upgrade() {
-                let mut project = project.borrow_mut();
-                if index >= 0 && (index as usize) < project.scenes().len() {
-                    project.active_scene = index as usize;
-                    refresh(&ui, &project, 0, &draft);
-                }
+        ui.on_apply_splash_weight(move |value| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut project = project.borrow_mut();
+            let keys = translation_keys(&project);
+            let Some(key) = keys.get(ui.get_selected_translation() as usize) else {
+                return;
+            };
+            let Some(weight) = value
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|weight| (1..=crate::template::MAX_SPLASH_WEIGHT).contains(weight))
+            else {
+                ui.set_splash_weight_invalid(true);
+                return;
+            };
+            let weights = &mut project.profile["appearance"]["splashWeights"];
+            if !weights.is_object() {
+                *weights = json!({});
             }
-        });
-    }
-    {
-        let project = project.clone();
-        let draft = draft.clone();
-        let weak = ui.as_weak();
-        ui.on_add_scene(move || {
-            if let Some(ui) = weak.upgrade() {
-                let mut project = project.borrow_mut();
-                let id = format!("card-{}", project.scenes().len() + 1);
-                project
-                    .scenes_mut()
-                    .push(json!({"id":id,"versions":[],"layers":[]}));
-                project.active_scene = project.scenes().len() - 1;
-                refresh(&ui, &project, -1, &draft);
-                ui.set_status(crate::i18n::message("card_added").into());
-            }
-        });
-    }
-    {
-        let project = project.clone();
-        let draft = draft.clone();
-        let weak = ui.as_weak();
-        ui.on_apply_scene_versions(move || {
-            if let Some(ui) = weak.upgrade() {
-                let mut project = project.borrow_mut();
-                let versions = ui
-                    .get_scene_versions()
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
-                let index = project.active_scene;
-                project.scenes_mut()[index]["versions"] = json!(versions);
-                refresh(&ui, &project, ui.get_selected_layer(), &draft);
-                ui.set_status(crate::i18n::message("versions_updated").into());
-            }
+            weights[key] = json!(weight);
+            set_splash_fields(&ui, &project, key);
+            refresh_preview(&ui, &project);
         });
     }
     {
@@ -1602,14 +1554,15 @@ pub fn run(root: PathBuf) -> Result<()> {
     {
         let project = project.clone();
         let weak = ui.as_weak();
-        ui.on_add_translation(move || {
+        ui.on_add_translation(move |splash| {
             if let Some(ui) = weak.upgrade() {
                 let mut project = project.borrow_mut();
+                let prefix = if splash { "splash" } else { "key" };
                 let mut index = 1;
-                while project.ru.get(format!("key{index}")).is_some() {
+                while project.ru.get(format!("{prefix}{index}")).is_some() {
                     index += 1;
                 }
-                let key = format!("key{index}");
+                let key = format!("{prefix}{index}");
                 project.ru[&key] = json!("");
                 project.en[&key] = json!("");
                 let selected = translation_keys(&project)
@@ -1636,6 +1589,11 @@ pub fn run(root: PathBuf) -> Result<()> {
                     }
                     project.ru.as_object_mut().unwrap().remove(key);
                     project.en.as_object_mut().unwrap().remove(key);
+                    if let Some(weights) =
+                        project.profile["appearance"]["splashWeights"].as_object_mut()
+                    {
+                        weights.remove(key);
+                    }
                     refresh_translations(&ui, &project, -1);
                 }
             }
@@ -1696,6 +1654,14 @@ pub fn run(root: PathBuf) -> Result<()> {
                     .unwrap_or(json!(""));
                 project.ru[key] = ru;
                 project.en[key] = en;
+                if let Some(weights) =
+                    project.profile["appearance"]["splashWeights"].as_object_mut()
+                {
+                    if let Some(weight) = weights.remove(&old) {
+                        weights.insert(key.to_owned(), weight);
+                    }
+                }
+                set_splash_fields(&ui, &project, key);
                 if project.profile["nameKey"] == old {
                     project.profile["nameKey"] = json!(key);
                 }
@@ -2737,7 +2703,6 @@ mod tests {
             profile: json!({"appearance":{"scenes":[]}}),
             ru: json!({"title":"Начало"}),
             en: json!({"title":"Start"}),
-            active_scene: 0,
             accent: "#0b7229".into(),
             java: "25".into(),
             server: String::new(),

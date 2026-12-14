@@ -24,6 +24,18 @@ pub fn soft_color(color: Color) -> Color {
     )
 }
 
+pub fn home_scene_index(scenes: &[serde_json::Value]) -> usize {
+    scenes
+        .iter()
+        .position(|scene| scene["id"] == "home")
+        .unwrap_or(0)
+}
+
+pub fn home_scene(appearance: &serde_json::Value) -> Option<&serde_json::Value> {
+    let scenes = appearance["scenes"].as_array()?;
+    scenes.get(home_scene_index(scenes))
+}
+
 pub fn load_svg(
     source: &str,
     assets: &Path,
@@ -31,11 +43,19 @@ pub fn load_svg(
     soft: Color,
     translations: &HashMap<String, String>,
     values: &HashMap<&str, String>,
+    weights: &serde_json::Value,
     seed: u64,
 ) -> Option<Image> {
-    load_svg_with_reader(source, accent, soft, translations, values, seed, |asset| {
-        std::fs::read(assets.join(asset)).ok()
-    })
+    load_svg_with_reader(
+        source,
+        accent,
+        soft,
+        translations,
+        values,
+        weights,
+        seed,
+        |asset| std::fs::read(assets.join(asset)).ok(),
+    )
 }
 
 pub fn load_svg_with_reader(
@@ -44,6 +64,7 @@ pub fn load_svg_with_reader(
     soft: Color,
     translations: &HashMap<String, String>,
     values: &HashMap<&str, String>,
+    weights: &serde_json::Value,
     seed: u64,
     mut read_asset: impl FnMut(&str) -> Option<Vec<u8>>,
 ) -> Option<Image> {
@@ -63,7 +84,7 @@ pub fn load_svg_with_reader(
         let token = &token_start[..close];
         let replacement = if let Some(key) = token.strip_prefix("text:") {
             let content = translations.get(key)?;
-            let rendered = crate::template::render(content, translations, values, seed);
+            let rendered = crate::template::render(content, translations, values, weights, seed);
             Some(
                 rendered
                     .replace('&', "&amp;")
@@ -146,6 +167,7 @@ mod tests {
             soft_color(accent),
             &translations,
             &HashMap::new(),
+            &serde_json::Value::Null,
             0
         )
         .is_some());
