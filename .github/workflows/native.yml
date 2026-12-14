@@ -1,6 +1,7 @@
 name: Native launcher
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -47,3 +48,93 @@ jobs:
         run: cargo +stable test --workspace --locked
       - name: Build
         run: cargo +stable build --release --workspace --locked
+
+  package-unix:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+            preset: linux
+          - os: macos-15
+            platform: macos-arm64
+            preset: macos
+          - os: macos-15-intel
+            platform: macos-x64
+            preset: macos
+    runs-on: ${{ matrix.os }}
+    env:
+      BUILD_PLATFORM: official
+      ARTIFACT_NAME: ${{ matrix.platform }}
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: piloottt1/laa-pinecone
+          ref: 115ea56ff5465b40ddde3f11efbe8bf81a78369a
+          submodules: recursive
+          path: pinecone-source
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: jurplel/install-qt-action@v4
+        with:
+          aqtversion: '==3.1.*'
+          version: '6.10.2'
+          modules: qtimageformats qtnetworkauth
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y extra-cmake-modules scdoc ninja-build pkg-config libarchive-dev libcmark-dev libqrencode-dev libtomlplusplus-dev zlib1g-dev gamemode-dev libxcb-cursor-dev libx11-xcb-dev xinput libxcursor-dev libxkbcommon-x11-dev libx11-dev libfontconfig1-dev libasound2-dev
+      - name: Set macOS toolchain
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja
+          echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
+      - name: Build the PineconeMC backend
+        working-directory: pinecone-source
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: |
+          cmake --preset "$PRESET" -DENABLE_LTO=OFF -DBUILD_TESTING=OFF
+          cmake --build --preset "$PRESET" --config Release --parallel 4
+          cmake --install build --config Release --prefix "$RUNNER_TEMP/vendor/pinecone"
+      - name: Bundle Linux libraries
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          backend="$RUNNER_TEMP/vendor/pinecone"
+          gh release download --repo VHSgunzo/sharun --pattern sharun-x86_64-aio --output "$RUNNER_TEMP/sharun"
+          chmod +x "$RUNNER_TEMP/sharun"
+          "$RUNNER_TEMP/sharun" lib4bin --hard-links --with-hooks --dst-dir "$backend" "$backend"/bin/* "$QT_PLUGIN_PATH"/*/*.so
+          printf '%s\n' PINECONEMC_DISABLE_GLVULKAN=1 > "$backend/.env"
+          help=$("$backend/bin/elyprismlauncher" --help)
+          for option in --laa-login --profile-id --quiet-launch; do grep -Fq -- "$option" <<< "$help"; done
+      - name: Bundle macOS libraries
+        if: runner.os == 'macOS'
+        run: |
+          backend="$RUNNER_TEMP/vendor/pinecone/ElyPrismLauncher.app"
+          test -x "$backend/Contents/MacOS/elyprismlauncher"
+          macdeployqt "$backend"
+          codesign --force --deep --sign - "$backend"
+          codesign --verify --deep --strict "$backend"
+      - name: Package LAA Launcher
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          python3 scripts/package.py --vendor-root "$RUNNER_TEMP/vendor" --output release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LAA-Launcher-${{ matrix.platform }}
+          path: release/LAA-Launcher-*.zip
+          if-no-files-found: error

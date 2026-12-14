@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import zipfile
@@ -49,13 +50,23 @@ def main():
         else:
             for file in source.rglob("*"):
                 if file.is_symlink():
-                    parser.error(f"symlink in package: {file}")
-                if file.is_file():
+                    if PLATFORM != "macos" or source != vendor / "pinecone":
+                        parser.error(f"symlink in package: {file}")
+                    if Path(os.readlink(file)).is_absolute() or not file.resolve(strict=True).is_relative_to(source):
+                        parser.error(f"symlink leaves Pinecone bundle: {file}")
+                if file.is_symlink() or file.is_file():
                     files.append((file, f"{prefix}/{file.relative_to(source).as_posix()}"))
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zipped:
         zipped.writestr("bin/java/", b"")
         for source, target in files:
-            zipped.write(source, target)
+            if source.is_symlink():
+                # macOS frameworks use relative links to their versioned libraries and assets.
+                entry = zipfile.ZipInfo(target)
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+                zipped.writestr(entry, os.readlink(source))
+            else:
+                zipped.write(source, target)
     with archive.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     print(json.dumps({"platform": f"{PLATFORM}-{ARCH}", "version": version, "file": str(archive), "size": archive.stat().st_size, "sha256": digest}, indent=2))
