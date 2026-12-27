@@ -6,7 +6,7 @@ vendor/
 .build-tools/
 data/
 java/
-pinecone/
+freesm/
 *.log
 *.zip
 *.7z

@@ -72,8 +72,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: FreesmTeam/FreesmLauncher
-          ref: 516bee7125415b410cc6ffd1b16b7be48bdf7341 # 3.0.0
+          repository: piloottt1/laa-freesm
+          ref: 36057f9b53a762c7605f9eb2ddd5b53d4a5dd664 # 3.0.0
           submodules: recursive
           path: freesm-source
           persist-credentials: false
@@ -99,7 +99,6 @@ jobs:
       - name: Build the Freesm Launcher backend
         working-directory: freesm-source
         run: |
-          git apply ../scripts/freesm.patch
           if [[ "$RUNNER_OS" == macOS ]]; then
             args=(--preset default)
           else
