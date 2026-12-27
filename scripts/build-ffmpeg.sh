@@ -16,7 +16,11 @@ fetch() {
     else
         curl --fail --silent --show-error --location --proto '=https' --retry 3 "$url" -o "$filename"
     fi
-    printf '%s  %s\n' "$digest" "$filename" | shasum -a 256 -c -
+    if command -v sha256sum >/dev/null; then
+        printf '%s  %s\n' "$digest" "$filename" | sha256sum -c -
+    else
+        printf '%s  %s\n' "$digest" "$filename" | shasum -a 256 -c -
+    fi
 }
 
 x264_commit=31e19f92f00c7003fa115047ce50978bc98c3a0d
@@ -29,6 +33,11 @@ tar -xf x264.tar.gz
 
 x264_options=()
 ffmpeg_options=()
+executable=ffmpeg
+if [[ "${MSYSTEM:-}" == UCRT64 ]]; then
+    executable=ffmpeg.exe
+    ffmpeg_options+=(--extra-ldflags=-static)
+fi
 if [[ -n "${LAA_OSX_ARCH:-}" ]]; then
     export zig="${LAA_ZIG:-zig}" LAA_OSX_ARCH LAA_OSX_SDK
     export CC="$zig cc -target $LAA_OSX_ARCH-macos.14.0 -isysroot $LAA_OSX_SDK"
@@ -61,8 +70,8 @@ PKG_CONFIG_PATH="$work/codec/lib/pkgconfig" ./configure \
     --disable-encoders --enable-encoder=libx264,aac,rawvideo,pcm_f32le,wrapped_avframe \
     --pkg-config-flags=--static "${ffmpeg_options[@]}" ||
     { tail -n 40 ffbuild/config.log; exit 1; }
-make -j"$jobs" ffmpeg
-install -m 755 ffmpeg "$destination/ffmpeg"
+make -j"$jobs" "$executable"
+install -m 755 "$executable" "$destination/$executable"
 mkdir -p "$destination/source"
 cp "$work/ffmpeg-9.1.tar.xz" "$work/x264.tar.gz" COPYING.GPLv3 "$destination/source/"
 cp "$script" "$destination/source/build-ffmpeg.sh"

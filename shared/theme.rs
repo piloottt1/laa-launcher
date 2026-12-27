@@ -52,24 +52,11 @@ pub fn data_dir() -> Option<PathBuf> {
 }
 
 pub fn load(data: &Path) -> Theme {
-    let current = std::fs::read(data.join("launcher-settings.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .filter(|value| value.get("accentColor").is_some())
-        .and_then(|value| serde_json::from_value::<Theme>(value).ok())
-        .filter(|theme| valid_color(&theme.accent_color));
-    if let Some(theme) = current {
-        return theme;
-    }
-    let legacy = std::fs::read(data.join("launcher-theme.json"))
+    std::fs::read(data.join("launcher-settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Theme>(&bytes).ok())
-        .filter(|theme| valid_color(&theme.accent_color));
-    if let Some(theme) = legacy {
-        let _ = save(data, &theme);
-        return theme;
-    }
-    Theme::default()
+        .filter(|theme| valid_color(&theme.accent_color))
+        .unwrap_or_default()
 }
 
 pub fn save(data: &Path, theme: &Theme) -> Result<()> {
@@ -89,10 +76,6 @@ pub fn save(data: &Path, theme: &Theme) -> Result<()> {
         std::fs::remove_file(&target)?;
         std::fs::rename(&temporary, &target)
     })?;
-    let old = data.join("launcher-theme.json");
-    if old.is_file() {
-        let _ = std::fs::remove_file(old);
-    }
     Ok(())
 }
 
@@ -117,29 +100,30 @@ mod tests {
         let restored = load(root.path());
         assert_eq!(restored.accent_color, "#95435E");
         assert!(!restored.ignore_pack_color);
-        assert!(!root.path().join("launcher-theme.json").exists());
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.path().join("launcher-settings.json"))?)?;
         assert_eq!(saved["accentColor"], "#95435E");
         Ok(())
     }
     #[test]
-    fn migrates_theme_without_losing_account_settings() -> Result<()> {
+    fn saves_theme_without_losing_account_settings() -> Result<()> {
         let root = tempfile::tempdir()?;
         std::fs::write(
             root.path().join("launcher-settings.json"),
             br#"{"nick":"Player_1","memoryMb":6144}"#,
         )?;
-        std::fs::write(
-            root.path().join("launcher-theme.json"),
-            br##"{"accentColor":"#694A90","ignorePackColor":false}"##,
+        save(
+            root.path(),
+            &Theme {
+                accent_color: "#694A90".into(),
+                ignore_pack_color: false,
+            },
         )?;
         assert_eq!(load(root.path()).accent_color, "#694A90");
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.path().join("launcher-settings.json"))?)?;
         assert_eq!(saved["nick"], "Player_1");
         assert_eq!(saved["accentColor"], "#694A90");
-        assert!(!root.path().join("launcher-theme.json").exists());
         Ok(())
     }
 }

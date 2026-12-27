@@ -57,13 +57,10 @@ jobs:
         include:
           - os: ubuntu-24.04
             platform: linux-x64
-            preset: linux
           - os: macos-15
             platform: macos-arm64
-            preset: macos
           - os: macos-15-intel
             platform: macos-x64
-            preset: macos
     runs-on: ${{ matrix.os }}
     env:
       BUILD_PLATFORM: official
@@ -75,10 +72,10 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: piloottt1/laa-pinecone
-          ref: 115ea56ff5465b40ddde3f11efbe8bf81a78369a
+          repository: FreesmTeam/FreesmLauncher
+          ref: 516bee7125415b410cc6ffd1b16b7be48bdf7341 # 3.0.0
           submodules: recursive
-          path: pinecone-source
+          path: freesm-source
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -99,32 +96,36 @@ jobs:
         run: |
           brew install ninja pkgconf
           echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
-      - name: Build the PineconeMC backend
-        working-directory: pinecone-source
-        env:
-          PRESET: ${{ matrix.preset }}
+      - name: Build the Freesm Launcher backend
+        working-directory: freesm-source
         run: |
-          cmake --preset "$PRESET" -DENABLE_LTO=OFF -DBUILD_TESTING=OFF
-          cmake --build --preset "$PRESET" --config Release --parallel 4
-          cmake --install build --config Release --prefix "$RUNNER_TEMP/vendor/pinecone"
+          git apply ../scripts/freesm.patch
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            args=(--preset default)
+          else
+            args=(-G Ninja -B build -DCMAKE_BUILD_TYPE=Release)
+          fi
+          cmake "${args[@]}" -DENABLE_LTO=OFF -DBUILD_TESTING=OFF -DLauncher_UPDATER_GITHUB_REPO= -DMACOSX_SPARKLE_UPDATE_FEED_URL= -DLauncher_ELYBY_CLIENT_ID= -DLauncher_MSA_CLIENT_ID=
+          cmake --build build --config Release --parallel 4
+          cmake --install build --config Release --prefix "$RUNNER_TEMP/vendor/freesm"
+          cp LICENSE "$RUNNER_TEMP/vendor/freesm/LICENSE-Freesm"
       - name: Bundle Linux libraries
         if: runner.os == 'Linux'
         env:
           GH_TOKEN: ${{ github.token }}
           QT_QPA_PLATFORM: offscreen
         run: |
-          backend="$RUNNER_TEMP/vendor/pinecone"
+          backend="$RUNNER_TEMP/vendor/freesm"
           gh release download --repo VHSgunzo/sharun --pattern sharun-x86_64-aio --output "$RUNNER_TEMP/sharun"
           chmod +x "$RUNNER_TEMP/sharun"
           LD_LIBRARY_PATH="$QT_ROOT_DIR/lib" "$RUNNER_TEMP/sharun" lib4bin --hard-links --with-hooks --dst-dir "$backend" "$backend"/bin/* "$QT_PLUGIN_PATH"/*/*.so
-          printf '%s\n' PINECONEMC_DISABLE_GLVULKAN=1 > "$backend/.env"
-          help=$(env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH "$backend/bin/elyprismlauncher" --help)
+          help=$(env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH "$backend/bin/freesmlauncher" --help)
           for option in --laa-login --profile-id --quiet-launch; do grep -Fq -- "$option" <<< "$help"; done
       - name: Bundle macOS libraries
         if: runner.os == 'macOS'
         run: |
-          backend="$RUNNER_TEMP/vendor/pinecone/ElyPrismLauncher.app"
-          test -x "$backend/Contents/MacOS/elyprismlauncher"
+          backend="$RUNNER_TEMP/vendor/freesm/FreesmLauncher.app"
+          test -x "$backend/Contents/MacOS/freesmlauncher"
           macdeployqt "$backend"
           codesign --force --deep --sign - "$backend"
           codesign --verify --deep --strict "$backend"

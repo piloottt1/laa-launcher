@@ -11,11 +11,7 @@ mod game_process;
 mod java_runtime;
 #[path = "../shared/logo.rs"]
 mod logo;
-#[cfg(not(target_os = "windows"))]
 #[path = "../shared/media.rs"]
-mod media;
-#[cfg(target_os = "windows")]
-#[path = "../shared/media_windows.rs"]
 mod media;
 mod self_update;
 #[path = "../shared/template.rs"]
@@ -71,9 +67,12 @@ fn round_window(ui: &AppWindow) {
 
 fn apply_texts(ui: &AppWindow, paths: &Paths) {
     let lang = if ui.get_english() { "en" } else { "ru" };
-    let t = |key| core::tr(paths, lang, key, &[]).into();
+    let texts = core::local_translations(paths, lang);
+    let t = |key: &str| SharedString::from(texts[key].as_str().unwrap_or(key));
     ui.set_tr(Texts {
         packs: t("packs"),
+        cards: t("cards"),
+        content_card: t("contentCard"),
         settings: t("settings"),
         parameters: t("parameters"),
         play: t("play"),
@@ -91,7 +90,7 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         ely_login: t("elyLogin"),
         ely_switch: t("switchEly"),
         ely_connected: t("elyConnectedShort"),
-        pinecone_settings: t("pineconeSettings"),
+        freesm_settings: t("freesmSettings"),
         accent_color_label: t("accentColor"),
         accent_hint: t("accentHint"),
         accent_invalid: t("accentInvalid"),
@@ -111,7 +110,7 @@ fn apply_texts(ui: &AppWindow, paths: &Paths) {
         nickname_error: t("nicknameError"),
         catalog_error: t("catalogError"),
         update_error: t("updateError"),
-        ely_opened: t("elyOpened"),
+        ely_opened: t("freesmElyOpened"),
         close: t("close"),
         data_preserved: t("dataPreserved"),
         login_title: t("loginTitle"),
@@ -161,30 +160,23 @@ fn update_status(
     event: update::UpdateEvent,
 ) {
     let progress = event.progress;
-    let reset_progress = matches!(event.key, "extracting" | "copyingSettings" | "packReady");
     let pairs = event
         .args
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect::<Vec<_>>();
-    report(
-        weak,
-        core::tr(paths, language(english), event.key, &pairs),
-        true,
-    );
-    if progress.is_some() || reset_progress {
-        let weak = weak.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = weak.upgrade() {
-                if let Some((done, total)) = progress {
-                    ui.set_activity_progress((done as f64 / total as f64).clamp(0.0, 1.0) as f32);
-                    ui.set_activity_has_progress(true);
-                } else {
-                    ui.set_activity_has_progress(false);
-                }
+    let message = core::tr(paths, language(english), event.key, &pairs);
+    let weak = weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_status(message.clone().into());
+            ui.set_activity_message(message.into());
+            ui.set_activity_has_progress(progress.is_some());
+            if let Some((done, total)) = progress {
+                ui.set_activity_progress((done as f64 / total as f64).clamp(0.0, 1.0) as f32);
             }
-        });
-    }
+        }
+    });
 }
 fn java_status(
     weak: &slint::Weak<AppWindow>,
@@ -460,10 +452,7 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, _frame_tick: u64) {
                             &key,
                             || {
                                 Some(media::MediaSource::Archive {
-                                    path: paths
-                                        .data
-                                        .join("profiles")
-                                        .join(format!("{}.laapack", pack.id)),
+                                    path: format_v3::asset_path(paths, pack),
                                     asset: p.to_owned(),
                                 })
                             },
@@ -506,6 +495,7 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, _frame_tick: u64) {
     }
     layers.sort_by_key(|entry| entry.0);
     let layers = layers.into_iter().map(|entry| entry.1).collect::<Vec<_>>();
+    ui.set_custom_card(!layers.is_empty());
     let prior = ui.get_card_layers();
     if prior.row_count() == layers.len() {
         for (index, layer) in layers.into_iter().enumerate() {
@@ -515,7 +505,6 @@ fn update_card(ui: &AppWindow, paths: &Paths, pack: &Pack, _frame_tick: u64) {
         ui.set_card_layers(ModelRc::new(VecModel::from(layers)));
     }
     ui.set_has_media(has_media);
-    ui.set_custom_card(true);
 }
 fn pack_views(paths: &Paths, packs: &[Pack], english: bool) -> Vec<PackView> {
     packs
@@ -534,6 +523,7 @@ fn pack_views(paths: &Paths, packs: &[Pack], english: bool) -> Vec<PackView> {
                 version: p.version.clone().into(),
                 installed_version: installed.clone().unwrap_or_default().into(),
                 installed: installed.is_some(),
+                content_only: p.content_only,
             }
         })
         .collect()
@@ -544,25 +534,48 @@ fn present_catalog(ui: &slint::Weak<AppWindow>, paths: &Paths, catalog: &Catalog
     let packs = catalog.packs.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
-            let views = pack_views(&paths, &packs, ui.get_english());
-            ui.set_packs(ModelRc::new(VecModel::from(views)));
-            if let Some(pack) = packs
-                .get(ui.get_selected_index() as usize)
-                .or_else(|| packs.first())
-            {
-                ui.set_random_seed(random_seed());
-                apply_accent(&ui, &paths, pack);
-                update_card(&ui, &paths, pack, 0);
-            }
+            render_catalog(&ui, &paths, &packs, None);
         }
     });
+}
+
+fn render_catalog(ui: &AppWindow, paths: &Paths, packs: &[Pack], previous: Option<&Catalog>) {
+    let selected = ui.get_packs().row_data(ui.get_selected_index() as usize);
+    let index = selected
+        .as_ref()
+        .and_then(|view| packs.iter().position(|pack| pack.id == view.id.as_str()))
+        .unwrap_or(0);
+    ui.set_selected_index(index as i32);
+    ui.set_packs(ModelRc::new(VecModel::from(pack_views(
+        paths,
+        packs,
+        ui.get_english(),
+    ))));
+    let Some(pack) = packs.get(index) else {
+        ui.set_custom_card(false);
+        ui.set_has_media(false);
+        ui.set_card_layers(ModelRc::new(VecModel::<CardLayer>::default()));
+        media::clear();
+        return;
+    };
+    let old = selected.and_then(|view| {
+        previous?
+            .packs
+            .iter()
+            .find(|item| item.id == view.id.as_str())
+    });
+    if old != Some(pack) {
+        ui.set_random_seed(random_seed());
+        apply_accent(ui, paths, pack);
+        update_card(ui, paths, pack, 0);
+    }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var_os("SLINT_BACKEND").is_none() {
         std::env::set_var("SLINT_BACKEND", "winit");
     }
     let paths = Paths::discover()?;
-    core::migrate_pinecone_data(&paths)?;
+    std::fs::create_dir_all(paths.mc())?;
     let config = AppConfig::load(&paths)?;
     if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
         if let Some(scale) = config.ui_scale {
@@ -656,6 +669,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into(),
     );
     let catalog: Arc<Mutex<Option<Catalog>>> = Arc::new(Mutex::new(None));
+    let refresh_timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let paths = paths.clone();
+        let config = config.clone();
+        let catalog_ref = catalog.clone();
+        let refreshing = Arc::new(AtomicBool::new(false));
+        refresh_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(30),
+            move || {
+                if weak.upgrade().is_none_or(|ui| ui.get_busy())
+                    || refreshing.swap(true, Ordering::AcqRel)
+                {
+                    return;
+                }
+                let weak = weak.clone();
+                let paths = paths.clone();
+                let config = config.clone();
+                let catalog_ref = catalog_ref.clone();
+                let refreshing = refreshing.clone();
+                thread::spawn(move || {
+                    let previous = catalog_ref.lock().unwrap().clone();
+                    if let Ok(loaded) = core::refresh_catalog(&paths, &config, previous.as_ref()) {
+                        if previous.as_ref() != Some(&loaded) {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak.upgrade() {
+                                    render_catalog(&ui, &paths, &loaded.packs, previous.as_ref());
+                                    *catalog_ref.lock().unwrap() = Some(loaded);
+                                }
+                            });
+                        }
+                    }
+                    refreshing.store(false, Ordering::Release);
+                });
+            },
+        );
+    }
     let english = Arc::new(AtomicBool::new(saved.language == "en"));
     let launch_busy = Arc::new(AtomicBool::new(false));
     let nickname_revision = Arc::new(AtomicU64::new(0));
@@ -736,7 +787,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 core::tr(
                                     &paths_ui,
                                     if ui.get_english() { "en" } else { "ru" },
-                                    "gameStartTimedOut",
+                                    "freesmGameStartTimedOut",
                                     &[],
                                 )
                                 .into(),
@@ -876,17 +927,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     thread::sleep(Duration::from_millis(500));
                 }
             });
-            for lang in ["ru", "en"] {
-                let _ = core::refresh_translations(&paths, &config, lang);
+            // Optional configuration refresh must not hold up the pack list.
+            {
+                let paths = paths.clone();
+                let config = config.clone();
+                let weak = weak.clone();
+                thread::spawn(move || {
+                    if core::refresh_translations(&paths, &config, lang).is_ok() {
+                        let path_text = paths.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                apply_texts(&ui, &path_text);
+                            }
+                        });
+                    }
+                    let other = if lang == "ru" { "en" } else { "ru" };
+                    let _ = core::refresh_translations(&paths, &config, other);
+                    let _ = core::AppConfig::refresh(&paths, &config);
+                });
             }
-            let _ = core::AppConfig::refresh(&paths, &config);
-            let weak_text = weak.clone();
-            let path_text = paths.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak_text.upgrade() {
-                    apply_texts(&ui, &path_text);
-                }
-            });
             match core::load_catalog(&paths, &config) {
                 Ok((loaded, online)) => {
                     present_catalog(&weak, &paths, &loaded);
@@ -1166,6 +1225,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             let index = ui.get_selected_index() as usize;
+            let pack = catalog_ref
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|c| c.packs.get(index).cloned());
+            let Some(pack) = pack else {
+                ui.set_status(core::tr(&paths, language(&english), "packNotLoaded", &[]).into());
+                return;
+            };
+            if pack.content_only {
+                return;
+            }
             let settings = Settings {
                 nick: ui.get_nickname().to_string(),
                 memory_mb: ((ui.get_memory_mb() / 1024).clamp(2, 16) * 1024) as u32,
@@ -1182,21 +1253,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_status(core::tr(&paths, language(&english), "elyLoginRequired", &[]).into());
                 return;
             }
-            let pack = catalog_ref
-                .lock()
-                .unwrap()
-                .as_ref()
-                .and_then(|c| c.packs.get(index).cloned());
-            let Some(pack) = pack else {
-                ui.set_status(core::tr(&paths, language(&english), "packNotLoaded", &[]).into());
-                return;
-            };
-            if let Ok(mut system) = System::new() {
-                if !game_process::running(&mut system, &paths.mc()).is_empty() {
-                    ui.set_game_running(true);
-                    return;
-                }
-            }
             if launch_busy.swap(true, Ordering::SeqCst) {
                 return;
             }
@@ -1210,60 +1266,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let launch_pending = launch_pending.clone();
             let pending_since = pending_since.clone();
             thread::spawn(move || {
+                let lang = language(&english);
+                let args = &[("pack", pack.name.as_str())];
+                let installing =
+                    core::installed_version(&paths, &pack).as_deref() != Some(&pack.version);
                 show_activity(
                     &weak,
                     core::tr(
                         &paths,
-                        language(&english),
-                        "preparing",
-                        &[("pack", &pack.name)],
+                        lang,
+                        if installing {
+                            "updatingPack"
+                        } else {
+                            "launching"
+                        },
+                        args,
                     ),
-                    core::tr(&paths, language(&english), "checking", &[]),
+                    core::tr(&paths, lang, "preparing", args),
                     false,
                 );
-                report(
-                    &weak,
-                    core::tr(
-                        &paths,
-                        language(&english),
-                        "preparing",
-                        &[("pack", &pack.name)],
-                    ),
-                    true,
-                );
+                if let Ok(mut system) = System::new() {
+                    if !game_process::running(&mut system, &paths.mc()).is_empty() {
+                        launch_busy.store(false, Ordering::SeqCst);
+                        let _ = weak.upgrade_in_event_loop(|ui| {
+                            ui.set_game_running(true);
+                            ui.set_activity_open(false);
+                            ui.set_busy(false);
+                        });
+                        return;
+                    }
+                }
                 let result = (|| -> anyhow::Result<()> {
                     core::save_settings(&paths, &settings)?;
-                    if core::installed_version(&paths, &pack).as_deref() != Some(&pack.version) {
-                        show_activity(
-                            &weak,
-                            core::tr(
-                                &paths,
-                                language(&english),
-                                "updatingPack",
-                                &[("pack", &pack.name)],
-                            ),
-                            core::tr(
-                                &paths,
-                                language(&english),
-                                "preparing",
-                                &[("pack", &pack.name)],
-                            ),
-                            false,
-                        );
+                    if installing {
                         update::install(&pack, &paths, |event| {
                             update_status(&weak, &paths, &english, event)
                         })?;
                     }
-                    report(
-                        &weak,
-                        core::tr(
-                            &paths,
-                            language(&english),
-                            "launching",
-                            &[("pack", &pack.name)],
-                        ),
-                        true,
-                    );
                     core::launch(&paths, &pack, &settings, &config, |key, major, progress| {
                         java_status(&weak, &paths, &english, key, major, progress);
                     })
@@ -1276,7 +1315,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         show_activity(
                             &weak,
                             core::tr(&paths, language(&english), "waitingForGame", &[]),
-                            core::tr(&paths, language(&english), "firstLaunchHint", &[]),
+                            core::tr(&paths, language(&english), "freesmFirstLaunchHint", &[]),
                             false,
                         );
                         let weak_running = weak.clone();
@@ -1419,8 +1458,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             Some("error") => {
                                 let message = event["message"].as_str().unwrap_or("loginFailed");
-                                if message == "pineconeRunning" {
-                                    anyhow::bail!("pineconeRunning");
+                                if message == "loginRelayFailed" {
+                                    anyhow::bail!("loginRelayFailed");
                                 }
                                 anyhow::bail!("loginFailed|detail={message}");
                             }
@@ -1430,10 +1469,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let mut child = child_ref.lock().unwrap().take().unwrap();
                     let status = child.wait()?;
                     if !status.success() {
-                        anyhow::bail!("loginFailed|detail=PineconeMC exited with {status}");
+                        anyhow::bail!("loginFailed|detail=Freesm Launcher exited with {status}");
                     }
                     let name = result
-                        .or_else(|| core::ely_account(&paths, &config).ok())
                         .ok_or_else(|| anyhow::anyhow!("loginFailed|detail=No account returned"))?;
                     let mut selected = core::settings(&paths);
                     selected.auth_mode = "ely".into();
@@ -1484,12 +1522,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let paths = paths.clone();
         let config = config.clone();
         let english = english.clone();
-        ui.on_open_pinecone(move || {
+        ui.on_open_freesm(move || {
             let weak = weak.clone();
             let paths = paths.clone();
             let config = config.clone();
             let english = english.clone();
-            thread::spawn(move || match core::open_pinecone(&paths, &config) {
+            thread::spawn(move || match core::open_freesm(&paths, &config) {
                 Ok(()) => report(
                     &weak,
                     core::tr(&paths, language(&english), "ready", &[]),

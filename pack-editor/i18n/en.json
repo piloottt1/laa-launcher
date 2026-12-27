@@ -1,4 +1,9 @@
 {
+  "content_only": "No game pack",
+  "export_card": "Export card",
+  "card_exported": "Card exported",
+  "card_id": "Card ID",
+  "invalid_card_id": "Use 1–50 Latin letters, digits, or hyphens for the card ID.",
   "accent": "Accent",
   "server": "Server",
   "save": "Save",

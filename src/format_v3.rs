@@ -8,14 +8,14 @@ use std::io::Read;
 use std::path::Path;
 use zip::ZipArchive;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct FileRef {
     pub url: String,
     pub size: u64,
     pub sha256: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct V3Pack {
     pub name_key: String,
@@ -28,7 +28,7 @@ pub struct V3Pack {
     pub default_language: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatePolicy {
     pub user_wins: bool,
@@ -42,10 +42,13 @@ pub struct UpdatePolicy {
 struct Manifest {
     schema: u32,
     id: String,
+    #[serde(default)]
     version: String,
+    #[serde(default)]
     instance_id: String,
-    archive: FileRef,
+    archive: Option<FileRef>,
     profile: FileRef,
+    #[serde(default)]
     snapshots: HashMap<String, FileRef>,
 }
 
@@ -57,25 +60,34 @@ struct Profile {
     languages: Vec<String>,
     default_language: String,
     name_key: String,
+    #[serde(default)]
+    content_only: bool,
+    #[serde(default)]
     java: u8,
+    #[serde(default)]
     server: String,
     accent_color: String,
+    #[serde(default)]
     update: UpdatePolicy,
     appearance: Value,
 }
 
-fn read_json(url: &str) -> Result<Value> {
-    let response = ureq::get(url)
+pub fn read_json(url: &str) -> Result<Value> {
+    let mut url = url::Url::parse(url)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    url.query_pairs_mut()
+        .append_pair("t", &now.as_millis().to_string());
+    let response = crate::transfer::get(url.as_str())
         .timeout(std::time::Duration::from_secs(20))
         .call()?;
-    if !response.get_url().starts_with("https://") {
+    if !catalog_url_allowed(response.get_url()) {
         bail!("insecurePackRedirect");
     }
-    let bytes = response
+    let mut bytes = Vec::new();
+    response
         .into_reader()
         .take(1024 * 1024 + 1)
-        .bytes()
-        .collect::<std::io::Result<Vec<_>>>()?;
+        .read_to_end(&mut bytes)?;
     if bytes.len() > 1024 * 1024 {
         bail!("catalogTooLarge");
     }
@@ -95,12 +107,27 @@ fn zip_text(zip: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<String
     Ok(String::from_utf8(bytes)?)
 }
 
-pub fn asset_archive(paths: &Paths, pack: &Pack) -> Result<ZipArchive<File>> {
-    let path = paths
+fn versioned_path(paths: &Paths, id: &str, hash: &str) -> std::path::PathBuf {
+    paths
         .data
         .join("profiles")
-        .join(format!("{}.laapack", pack.id));
-    Ok(ZipArchive::new(File::open(path)?)?)
+        .join(format!("{id}-{}.laapack", hash.to_ascii_lowercase()))
+}
+
+pub fn asset_path(paths: &Paths, pack: &Pack) -> std::path::PathBuf {
+    let path = versioned_path(paths, &pack.id, &pack.v3.profile.sha256);
+    if path.is_file() {
+        path
+    } else {
+        paths
+            .data
+            .join("profiles")
+            .join(format!("{}.laapack", pack.id))
+    }
+}
+
+pub fn asset_archive(paths: &Paths, pack: &Pack) -> Result<ZipArchive<File>> {
+    Ok(ZipArchive::new(File::open(asset_path(paths, pack))?)?)
 }
 
 fn validate_asset_entries(zip: &mut ZipArchive<File>) -> Result<()> {
@@ -143,47 +170,6 @@ pub fn asset_bytes(zip: &mut ZipArchive<File>, asset: &str, limit: u64) -> Optio
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
-fn cleanup_legacy_asset_cache(paths: &Paths, id: &str) -> Result<()> {
-    let profiles = paths.data.join("profiles");
-    let parent = profiles.join(id);
-    if !parent.is_dir() {
-        return Ok(());
-    }
-    let data = std::fs::canonicalize(&paths.data)?;
-    let profiles = std::fs::canonicalize(profiles)?;
-    let parent = std::fs::canonicalize(parent)?;
-    if profiles.parent() != Some(data.as_path()) || parent.parent() != Some(profiles.as_path()) {
-        bail!("invalidPackProfile");
-    }
-    for item in std::fs::read_dir(&parent)? {
-        let item = item?;
-        let name = item.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if name.len() != 64
-            || !name.bytes().all(|c| c.is_ascii_hexdigit())
-            || !item.file_type()?.is_dir()
-            || item.file_type()?.is_symlink()
-        {
-            continue;
-        }
-        let target = std::fs::canonicalize(item.path())?;
-        if target.parent() != Some(parent.as_path()) {
-            continue;
-        }
-        let entries = std::fs::read_dir(&target)?.collect::<std::io::Result<Vec<_>>>()?;
-        if entries.len() == 1
-            && entries[0].file_name() == "assets"
-            && entries[0].file_type()?.is_dir()
-            && !entries[0].file_type()?.is_symlink()
-            && std::fs::canonicalize(entries[0].path())?.parent() == Some(target.as_path())
-        {
-            std::fs::remove_dir_all(target)?;
-        }
-    }
-    let _ = std::fs::remove_dir(parent);
-    Ok(())
-}
-
 fn safe_path(path: &str) -> bool {
     !path.is_empty()
         && !path.contains('\\')
@@ -194,11 +180,15 @@ fn safe_path(path: &str) -> bool {
 }
 
 fn valid_ref(file: &FileRef) -> bool {
-    file.url.starts_with("https://")
+    catalog_url_allowed(&file.url)
         && file.sha256.len() == 64
         && file.sha256.bytes().all(|c| c.is_ascii_hexdigit())
         && file.size > 0
         && file.size <= 12 * 1024 * 1024 * 1024
+}
+
+fn catalog_url_allowed(url: &str) -> bool {
+    url.starts_with("https://") || (cfg!(test) && url.starts_with("http://127.0.0.1:"))
 }
 
 fn validate_profile(
@@ -295,11 +285,11 @@ fn validate_profile(
 
 pub fn validate(pack: &Pack, info: &V3Pack) -> Result<()> {
     if !valid_ref(&info.profile)
-        || info.snapshots.is_empty()
-        || !info.snapshots.values().all(valid_ref)
-        || !info.snapshots.contains_key(&pack.version)
-        || !info.update.user_wins
-        || info.update.conflicts != "report"
+        || (!pack.content_only
+            && (!info.snapshots.values().all(valid_ref)
+                || !info.snapshots.contains_key(&pack.version)
+                || !info.update.user_wins
+                || info.update.conflicts != "report"))
         || !info.accent_color.starts_with('#')
         || info.accent_color.len() != 7
         || !info.accent_color[1..]
@@ -319,20 +309,37 @@ pub fn validate(pack: &Pack, info: &V3Pack) -> Result<()> {
     Ok(())
 }
 
-pub fn load(index: &Value, paths: &Paths, config: &AppConfig) -> Result<Catalog> {
+pub fn load(
+    index: &Value,
+    paths: &Paths,
+    config: &AppConfig,
+    previous: Option<&Catalog>,
+) -> Result<Catalog> {
     if index["schema"] != 3 {
         bail!("invalidCatalog");
     }
     let entries = index["packs"].as_array().context("catalogMissingPacks")?;
-    if entries.len() > 100 {
+    let cards: &[Value] = match index.get("cards") {
+        Some(cards) => cards.as_array().context("invalidCatalog")?,
+        None => &[],
+    };
+    if entries.len() + cards.len() > 100 {
         bail!("catalogTooLarge");
     }
     let mut packs = Vec::new();
-    for entry in entries {
+    let mut ids = HashSet::new();
+    for (entry, content_only) in entries
+        .iter()
+        .map(|item| (item, false))
+        .chain(cards.iter().map(|item| (item, true)))
+    {
         let id = entry["id"].as_str().context("packIdMissing")?;
         let manifest_path = entry["manifest"].as_str().context("packManifestMissing")?;
-        if !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-            || !manifest_path.starts_with("packs/")
+        if id.is_empty()
+            || id.len() > 50
+            || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            || !ids.insert(id.to_ascii_lowercase())
+            || !manifest_path.starts_with(if content_only { "cards/" } else { "packs/" })
             || !manifest_path.ends_with(".json")
             || !safe_path(manifest_path)
         {
@@ -342,89 +349,120 @@ pub fn load(index: &Value, paths: &Paths, config: &AppConfig) -> Result<Catalog>
             serde_json::from_value(read_json(&config.sibling_url(manifest_path)?)?)?;
         if manifest.schema != 3
             || manifest.id != id
-            || !valid_ref(&manifest.archive)
+            || (content_only && manifest.archive.is_some())
+            || (!content_only && !manifest.archive.as_ref().is_some_and(valid_ref))
             || !valid_ref(&manifest.profile)
         {
             bail!("invalidPackRecord|id={id}");
         }
-        let profile_path = paths.data.join("profiles").join(format!("{id}.laapack"));
-        crate::transfer::fetch_verified(
-            &manifest.profile.url,
-            &profile_path,
-            Some(manifest.profile.size),
-            &manifest.profile.sha256,
-            256 * 1024 * 1024,
-            |_, _| {},
-        )?;
-        let mut zip = ZipArchive::new(File::open(&profile_path)?)?;
-        if zip.len() > 5000 {
-            bail!("invalidPackProfile");
-        }
-        validate_asset_entries(&mut zip)?;
-        let profile: Profile =
-            serde_json::from_str(&zip_text(&mut zip, "profile.json", 512 * 1024)?)?;
-        if profile.schema != 1
-            || profile.pack_id != id
-            || !matches!(profile.java, 8 | 25)
-            || !profile.languages.contains(&profile.default_language)
-            || profile.languages.len() > 20
-            || profile.appearance.get("canvas").is_some()
-        {
-            bail!("invalidPackProfile");
-        }
-        let mut translations = HashMap::new();
-        for lang in &profile.languages {
-            if !lang.bytes().all(|c| c.is_ascii_alphabetic() || c == b'-') {
-                bail!("invalidPackProfile");
-            }
-            let strings: HashMap<String, String> = serde_json::from_str(&zip_text(
-                &mut zip,
-                &format!("lang/{lang}.json"),
-                128 * 1024,
-            )?)?;
-            translations.insert(lang.clone(), strings);
-        }
-        validate_profile(&profile, &translations, &mut zip)?;
-        let _ = cleanup_legacy_asset_cache(paths, id);
-        let default_strings = &translations[&profile.default_language];
-        let name = default_strings
-            .get(&profile.name_key)
-            .context("invalidPackProfile")?
-            .clone();
-        let selected = crate::core::settings(paths).language;
-        let pack = Pack {
-            id: manifest.id,
-            instance_id: manifest.instance_id,
-            name: translations
-                .get(&selected)
-                .and_then(|v| v.get(&profile.name_key))
-                .cloned()
-                .unwrap_or(name.clone()),
-            version: manifest.version,
-            server: profile.server,
-            java: Some(profile.java),
-            url: manifest.archive.url,
-            sha256: manifest.archive.sha256,
-            size: Some(manifest.archive.size),
-            v3: V3Pack {
-                name_key: profile.name_key,
-                profile: manifest.profile,
-                snapshots: manifest.snapshots,
-                update: profile.update,
-                accent_color: profile.accent_color,
-                appearance: profile.appearance,
-                translations,
-                default_language: profile.default_language,
-            },
+        let profile_path = versioned_path(paths, id, &manifest.profile.sha256);
+        let cached = previous.and_then(|catalog| {
+            catalog.packs.iter().find(|pack| {
+                pack.id == id
+                    && pack.content_only == content_only
+                    && pack.v3.profile == manifest.profile
+                    && profile_path.is_file()
+            })
+        });
+        let mut pack = if let Some(cached) = cached {
+            cached.clone()
+        } else {
+            load_profile(id, &profile_path, manifest.profile, content_only)?
         };
+        pack.version = manifest.version;
+        pack.instance_id = manifest.instance_id;
+        pack.v3.snapshots = manifest.snapshots;
+        if let Some(archive) = manifest.archive {
+            pack.url = archive.url;
+            pack.sha256 = archive.sha256;
+            pack.size = Some(archive.size);
+        }
         validate(&pack, &pack.v3)?;
         packs.push(pack);
     }
     Ok(Catalog { packs })
 }
 
+fn load_profile(
+    id: &str,
+    profile_path: &std::path::Path,
+    reference: FileRef,
+    content_only: bool,
+) -> Result<Pack> {
+    let mut profile_url = url::Url::parse(&reference.url)?;
+    if profile_url.host_str() == Some("raw.githubusercontent.com") {
+        profile_url
+            .query_pairs_mut()
+            .append_pair("sha", &reference.sha256);
+    }
+    crate::transfer::fetch_verified(
+        profile_url.as_str(),
+        profile_path,
+        Some(reference.size),
+        &reference.sha256,
+        256 * 1024 * 1024,
+        |_, _| {},
+    )?;
+    let mut zip = ZipArchive::new(File::open(&profile_path)?)?;
+    if zip.len() > 5000 {
+        bail!("invalidPackProfile");
+    }
+    validate_asset_entries(&mut zip)?;
+    let profile: Profile = serde_json::from_str(&zip_text(&mut zip, "profile.json", 512 * 1024)?)?;
+    if profile.schema != 1
+        || profile.pack_id != id
+        || profile.content_only != content_only
+        || (!content_only && !matches!(profile.java, 8 | 25))
+        || !profile.languages.contains(&profile.default_language)
+        || profile.languages.len() > 20
+        || profile.appearance.get("canvas").is_some()
+    {
+        bail!("invalidPackProfile");
+    }
+    let mut translations = HashMap::new();
+    for lang in &profile.languages {
+        if !lang.bytes().all(|c| c.is_ascii_alphabetic() || c == b'-') {
+            bail!("invalidPackProfile");
+        }
+        let strings: HashMap<String, String> = serde_json::from_str(&zip_text(
+            &mut zip,
+            &format!("lang/{lang}.json"),
+            128 * 1024,
+        )?)?;
+        translations.insert(lang.clone(), strings);
+    }
+    validate_profile(&profile, &translations, &mut zip)?;
+    let default_strings = &translations[&profile.default_language];
+    let name = default_strings
+        .get(&profile.name_key)
+        .context("invalidPackProfile")?
+        .clone();
+    Ok(Pack {
+        id: id.to_owned(),
+        content_only,
+        instance_id: String::new(),
+        name,
+        version: String::new(),
+        server: profile.server,
+        java: (!content_only).then_some(profile.java),
+        url: String::new(),
+        sha256: String::new(),
+        size: None,
+        v3: V3Pack {
+            name_key: profile.name_key,
+            profile: reference,
+            snapshots: HashMap::new(),
+            update: profile.update,
+            accent_color: profile.accent_color,
+            appearance: profile.appearance,
+            translations,
+            default_language: profile.default_language,
+        },
+    })
+}
+
 pub fn snapshot_archive(path: &Path) -> Result<HashMap<String, String>> {
-    let mut zip = ZipArchive::new(File::open(path)?)?;
+    let mut zip = ZipArchive::new(std::io::BufReader::new(File::open(path)?))?;
     if zip.len() > 60_000 {
         bail!("archiveTooManyFiles");
     }
@@ -462,6 +500,114 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn refreshes_a_news_card_and_preserves_the_previous_assets() -> Result<()> {
+        use serde_json::json;
+        use sha2::{Digest, Sha256};
+        use std::io::{BufRead, BufReader, Cursor};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+
+        let dir = tempfile::tempdir()?;
+        let paths = Paths {
+            root: dir.path().into(),
+            data: dir.path().join("data"),
+        };
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let base = format!("http://{}", server.local_addr()?);
+        let mut config: AppConfig = serde_json::from_str(include_str!("../config/launcher.json"))?;
+        config.catalog_url = format!("{base}/catalog.v3.json");
+        let replies = Arc::new(Mutex::new(HashMap::<String, Vec<u8>>::new()));
+        let endpoint = replies.clone();
+        let http = std::thread::spawn(move || {
+            for request in server.incoming().take(8) {
+                let mut request = request.unwrap();
+                let mut input = BufReader::new(&mut request);
+                let mut first = String::new();
+                input.read_line(&mut first).unwrap();
+                let path = first
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .split('?')
+                    .next()
+                    .unwrap();
+                loop {
+                    let mut line = String::new();
+                    if input.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let body = endpoint.lock().unwrap()[path].clone();
+                write!(
+                    request,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                request.write_all(&body).unwrap();
+            }
+        });
+        replies.lock().unwrap().insert(
+            "/catalog.v3.json".into(),
+            serde_json::to_vec(&json!({
+                "schema": 3, "packs": [], "cards": [{"id": "news", "manifest": "cards/news.json"}]
+            }))?,
+        );
+        let publish = |title: &str| -> Result<()> {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            for (name, bytes) in [
+                (
+                    "profile.json",
+                    serde_json::to_vec(&json!({
+                        "schema": 1, "packId": "news", "contentOnly": true, "nameKey": "title",
+                        "languages": ["en"], "defaultLanguage": "en", "accentColor": "#137824",
+                        "appearance": {"scenes": [{"id": "home", "layers": []}]}
+                    }))?,
+                ),
+                (
+                    "lang/en.json",
+                    serde_json::to_vec(&json!({"title": title}))?,
+                ),
+            ] {
+                zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+                zip.write_all(&bytes)?;
+            }
+            let blob = zip.finish()?.into_inner();
+            let manifest = json!({"schema": 3, "id": "news", "profile": {
+                "url": format!("{base}/news.laapack"),
+                "size": blob.len(), "sha256": format!("{:x}", Sha256::digest(&blob))
+            }});
+            let mut replies = replies.lock().unwrap();
+            replies.insert("/news.laapack".into(), blob);
+            replies.insert("/cards/news.json".into(), serde_json::to_vec(&manifest)?);
+            Ok(())
+        };
+
+        publish("First edition")?;
+        let (first, online) = crate::core::load_catalog(&paths, &config)?;
+        assert!(online && first.packs[0].content_only);
+        assert_eq!(first.packs[0].name, "First edition");
+        assert_eq!(
+            crate::core::installed_version(&paths, &first.packs[0]),
+            None
+        );
+        assert_eq!(
+            crate::core::refresh_catalog(&paths, &config, Some(&first))?,
+            first
+        );
+        publish("Second edition")?;
+        let next = crate::core::refresh_catalog(&paths, &config, Some(&first))?;
+        assert_eq!(next.packs[0].name, "Second edition");
+        assert_ne!(
+            asset_path(&paths, &next.packs[0]),
+            asset_path(&paths, &first.packs[0])
+        );
+        assert!(asset_archive(&paths, &first.packs[0]).is_ok());
+        http.join().unwrap();
+        Ok(())
+    }
+
+    #[test]
     fn reads_profile_assets_without_extracting() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("profile.laapack");
@@ -483,26 +629,6 @@ mod tests {
         assert!(asset_bytes(&mut archive, "../card.svg", 1024).is_none());
         assert!(asset_bytes(&mut archive, "ui/card.svg", 4).is_none());
         assert!(!temp.path().join("assets").exists());
-        Ok(())
-    }
-
-    #[test]
-    fn removes_only_old_extracted_asset_cache() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let paths = Paths {
-            root: temp.path().to_path_buf(),
-            data: temp.path().join("data"),
-        };
-        let profiles = paths.data.join("profiles/gtnh");
-        let cache = profiles.join("a".repeat(64));
-        std::fs::create_dir_all(cache.join("assets/ui"))?;
-        std::fs::write(cache.join("assets/ui/card.svg"), b"old")?;
-        let project = profiles.join("b".repeat(64));
-        std::fs::create_dir_all(project.join("assets"))?;
-        std::fs::write(project.join("notes.txt"), b"keep")?;
-        cleanup_legacy_asset_cache(&paths, "gtnh")?;
-        assert!(!cache.exists());
-        assert!(project.join("notes.txt").exists());
         Ok(())
     }
 

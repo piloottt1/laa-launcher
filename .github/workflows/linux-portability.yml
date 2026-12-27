@@ -56,8 +56,8 @@ jobs:
           bin/ffmpeg/ffmpeg -v error -f lavfi -i testsrc2=size=64x64:rate=8 \
             -f lavfi -i sine=frequency=440 -t 1 -c:v libx264 -c:a aac "$HOME/video.mp4"
           bin/ffmpeg/ffmpeg -v error -i "$HOME/video.mp4" -c:a pcm_f32le -f null -
-          QT_QPA_PLATFORM=offscreen bin/pinecone/bin/elyprismlauncher --help > "$HOME/pinecone-help"
-          for option in --laa-login --profile-id --quiet-launch; do grep -Fq -- "$option" "$HOME/pinecone-help"; done
+          QT_QPA_PLATFORM=offscreen bin/freesm/bin/freesmlauncher --help > "$HOME/freesm-help"
+          for option in --laa-login --profile-id --quiet-launch; do grep -Fq -- "$option" "$HOME/freesm-help"; done
           export DISPLAY=:99
           Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp &
           display=$!

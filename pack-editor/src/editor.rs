@@ -57,13 +57,7 @@ fn import_media(
     let final_path = media_dir.join(&name);
     let partial = media_dir.join(format!("{name}.part"));
     let result = (|| -> Result<()> {
-        let mut command = std::process::Command::new(crate::media::ensure_ffmpeg()?);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
-        let result = command
+        let result = crate::media::ffmpeg_command()
             .args(["-nostdin", "-v", "error", "-y", "-i"])
             .arg(source)
             .args([
@@ -164,6 +158,7 @@ struct Snapshot {
     accent: String,
     java: String,
     server: String,
+    card_id: String,
     imported_assets: HashSet<String>,
     deleted_assets: HashSet<String>,
     created_dirs: HashSet<String>,
@@ -178,6 +173,7 @@ impl Snapshot {
             accent: ui.get_accent_input().to_string(),
             java: ui.get_java_input().to_string(),
             server: ui.get_server_input().to_string(),
+            card_id: ui.get_card_id().to_string(),
             imported_assets: project.imported_assets.clone(),
             deleted_assets: project.deleted_assets.clone(),
             created_dirs: project.created_dirs.clone(),
@@ -190,6 +186,7 @@ impl Snapshot {
             || self.accent != saved.accent
             || self.java != saved.java
             || self.server != saved.server
+            || self.card_id != saved.card_id
             || self.imported_assets != saved.imported_assets
             || self.deleted_assets != saved.deleted_assets
             || self.created_dirs != saved.created_dirs
@@ -206,6 +203,8 @@ impl Snapshot {
         ui.set_preview_accent(parse_color(&self.accent));
         ui.set_java_input(self.java.clone().into());
         ui.set_server_input(self.server.clone().into());
+        ui.set_card_id(self.card_id.clone().into());
+        ui.set_content_only(project.profile["contentOnly"].as_bool().unwrap_or(false));
         let theme = theme::data_dir()
             .map(|data| theme::load(&data))
             .unwrap_or_default();
@@ -408,6 +407,69 @@ impl Project {
         self.deleted_assets.clear();
         self.selected_assets.clear();
         self.created_dirs.clear();
+        Ok(())
+    }
+
+    fn export_card(&self, destination: &std::path::Path) -> Result<()> {
+        let directory = destination.parent().context("Missing output directory")?;
+        let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+        let mut zip = zip::ZipWriter::new(&mut temp);
+        let options = zip::write::SimpleFileOptions::default();
+        let mut total = 0;
+        let mut names = HashSet::new();
+        let root = self.root.canonicalize()?;
+        let mut add = |name: &str| -> Result<()> {
+            let path = self.root.join(name);
+            if !valid_asset_path(name)
+                || !path.canonicalize()?.starts_with(&root)
+                || !names.insert(name.to_ascii_lowercase())
+                || names.len() > 5000
+            {
+                bail!("Invalid or duplicate archive entry");
+            }
+            let mut file = fs::File::open(path)?;
+            total += file.metadata()?.len();
+            if total > 256 * 1024 * 1024 {
+                bail!("Card archive exceeds 256 MiB");
+            }
+            zip.start_file(name, options)?;
+            std::io::copy(&mut file, &mut zip)?;
+            Ok(())
+        };
+        for name in ["profile.json", "lang/ru.json", "lang/en.json"] {
+            add(name)?;
+        }
+        let assets = self.root.join("assets");
+        if assets.is_dir() {
+            let mut pending = vec![assets];
+            while let Some(directory) = pending.pop() {
+                if !directory.canonicalize()?.starts_with(&root) {
+                    bail!("Card assets must be inside the project");
+                }
+                for entry in fs::read_dir(directory)? {
+                    let entry = entry?;
+                    let path = entry.path();
+                    let kind = entry.file_type()?;
+                    if kind.is_symlink() {
+                        bail!("Symbolic links are not supported in card archives");
+                    }
+                    if kind.is_dir() {
+                        pending.push(path);
+                    } else if kind.is_file() {
+                        let name = path
+                            .strip_prefix(&self.root)?
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        add(&name)?;
+                    }
+                }
+            }
+        }
+        zip.finish()?;
+        if temp.as_file().metadata()?.len() > 256 * 1024 * 1024 {
+            bail!("Card archive exceeds 256 MiB");
+        }
+        temp.persist(destination)?;
         Ok(())
     }
 
@@ -863,6 +925,21 @@ fn refresh_video_frames(ui: &EditorWindow, project: &Project) {
     }
 }
 
+// Only format the visible field. Keep full precision in the draft and saved SVG layout.
+fn display_number(value: &str) -> String {
+    value
+        .parse::<f64>()
+        .map(|n| format!("{n:.4}"))
+        .unwrap_or_default()
+}
+
+#[test]
+fn aligned_properties() {
+    assert_eq!(display_number("0.42710745429992675"), "0.4271");
+    assert_eq!(display_number("0.1"), "0.1000");
+    assert_eq!(display_number("1"), "1.0000");
+}
+
 fn refresh_layer_fields(
     ui: &EditorWindow,
     project: &Project,
@@ -905,11 +982,11 @@ fn refresh_layer_fields(
     ui.set_field_id(fields[0].clone().into());
     ui.set_field_type(fields[1].clone().into());
     ui.set_field_asset(fields[2].clone().into());
-    ui.set_field_x(fields[3].clone().into());
-    ui.set_field_y(fields[4].clone().into());
-    ui.set_field_w(fields[5].clone().into());
-    ui.set_field_h(fields[6].clone().into());
-    ui.set_field_opacity(fields[7].clone().into());
+    ui.set_field_x(display_number(&fields[3]).into());
+    ui.set_field_y(display_number(&fields[4]).into());
+    ui.set_field_w(display_number(&fields[5]).into());
+    ui.set_field_h(display_number(&fields[6]).into());
+    ui.set_field_opacity(display_number(&fields[7]).into());
     ui.set_field_svg_source(fields[8].clone().into());
     ui.set_field_player(
         project
@@ -1231,6 +1308,17 @@ pub fn run(root: PathBuf) -> Result<()> {
         .unwrap_or_default();
     display_theme(&ui, &launcher_theme);
     ui.set_java_input(project.borrow().profile["java"].to_string().into());
+    ui.set_card_id(
+        project.borrow().profile["packId"]
+            .as_str()
+            .unwrap_or("")
+            .into(),
+    );
+    ui.set_content_only(
+        project.borrow().profile["contentOnly"]
+            .as_bool()
+            .unwrap_or(false),
+    );
     ui.set_server_input(
         project.borrow().profile["server"]
             .as_str()
@@ -1917,10 +2005,10 @@ pub fn run(root: PathBuf) -> Result<()> {
                 model.set_row_data(t.index, view);
             }
             let values = rect.map(|v| v.to_string());
-            ui.set_field_x(values[0].clone().into());
-            ui.set_field_y(values[1].clone().into());
-            ui.set_field_w(values[2].clone().into());
-            ui.set_field_h(values[3].clone().into());
+            ui.set_field_x(display_number(&values[0]).into());
+            ui.set_field_y(display_number(&values[1]).into());
+            ui.set_field_w(display_number(&values[2]).into());
+            ui.set_field_h(display_number(&values[3]).into());
             for (i, value) in values.into_iter().enumerate() {
                 if let Some(slot) = draft.borrow_mut().get_mut(i + 3) {
                     *slot = value;
@@ -1932,6 +2020,74 @@ pub fn run(root: PathBuf) -> Result<()> {
         let transform = transform.clone();
         ui.on_end_transform(move || {
             *transform.borrow_mut() = None;
+        });
+    }
+    {
+        let clipboard = Rc::new(RefCell::new(None::<Value>));
+        let copied = clipboard.clone();
+        let source = project.clone();
+        let weak = ui.as_weak();
+        ui.on_copy_layer(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let project = source.borrow();
+            let Some(mut layer) = project
+                .layers()
+                .get(ui.get_selected_layer() as usize)
+                .cloned()
+            else {
+                return;
+            };
+            if layer["type"] == "svg" && !layer["source"].is_string() {
+                let Some(path) = layer["asset"].as_str() else {
+                    return;
+                };
+                if path.contains("..")
+                    || path.contains(':')
+                    || path.contains(char::from(92))
+                    || path.starts_with('/')
+                {
+                    return;
+                }
+                let Ok(svg) = fs::read_to_string(project.root.join("assets").join(path)) else {
+                    return;
+                };
+                layer["source"] = json!(svg);
+            }
+            *copied.borrow_mut() = Some(layer);
+        });
+        let project = project.clone();
+        let draft = draft.clone();
+        let weak = ui.as_weak();
+        ui.on_paste_layer(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(mut layer) = clipboard.borrow().clone() else {
+                return;
+            };
+            let mut project = project.borrow_mut();
+            let mut number = project.layers().len() + 1;
+            while project
+                .layers()
+                .iter()
+                .any(|item| item["id"] == format!("layer-{number}"))
+            {
+                number += 1;
+            }
+            let id = format!("layer-{number}");
+            if layer["type"] == "svg" {
+                let name = unique_asset_name(&project, &id, None);
+                let Some(svg) = layer["source"].as_str() else {
+                    return;
+                };
+                if let Err(error) = fs::write(project.root.join("assets").join(&name), svg) {
+                    ui.set_status(error.to_string().into());
+                    return;
+                }
+                layer["asset"] = json!(name);
+            }
+            layer["id"] = json!(id);
+            layer["z"] = json!(project.layers().len());
+            project.layers_mut().push(layer);
+            refresh(&ui, &project, project.layers().len() as i32 - 1, &draft);
         });
     }
     {
@@ -2026,16 +2182,30 @@ pub fn run(root: PathBuf) -> Result<()> {
                     {
                         bail!("Accent must be #RRGGBB");
                     }
-                    let java = java?;
-                    if !matches!(java, 8 | 25) {
-                        bail!("Java must be 8 or 25");
-                    }
                     let mut project = project.borrow_mut();
                     project.profile["accentColor"] = json!(accent);
-                    project.profile["java"] = json!(java);
-                    project.profile["server"] = json!(server);
+                    if ui.get_content_only() {
+                        let id = ui.get_card_id();
+                        if id.is_empty()
+                            || id.len() > 50
+                            || !id
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                        {
+                            bail!(crate::i18n::message("invalid_card_id"));
+                        }
+                        project.profile["packId"] = json!(id.as_str());
+                    } else {
+                        let java = java?;
+                        if !matches!(java, 8 | 25) {
+                            bail!("Java must be 8 or 25");
+                        }
+                        project.profile["java"] = json!(java);
+                        project.profile["server"] = json!(server);
+                    }
                     project.save()
                 })();
+                let saved = result.is_ok();
                 let message = match result {
                     Ok(()) => {
                         let snapshot = Snapshot::capture(&project.borrow(), &ui);
@@ -2045,6 +2215,46 @@ pub fn run(root: PathBuf) -> Result<()> {
                             .replace("{path}", &project.borrow().root.display().to_string())
                     }
                     Err(e) => e.to_string(),
+                };
+                ui.set_status(message.into());
+                return saved;
+            }
+            false
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let project = project.clone();
+        ui.on_set_content_only(move |content_only| {
+            if let Some(ui) = weak.upgrade() {
+                project.borrow_mut().profile["contentOnly"] = json!(content_only);
+                ui.set_content_only(content_only);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let project = project.clone();
+        ui.on_export_card(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if !ui.get_content_only() || !ui.invoke_save_project() {
+                return;
+            }
+            let id = project.borrow().profile["packId"]
+                .as_str()
+                .unwrap_or("card")
+                .to_owned();
+            if let Some(destination) = rfd::FileDialog::new()
+                .add_filter("LAA Card", &["laapack"])
+                .set_file_name(format!("{id}.laapack"))
+                .save_file()
+            {
+                let message = match project
+                    .borrow()
+                    .export_card(&destination.with_extension("laapack"))
+                {
+                    Ok(()) => crate::i18n::message("card_exported"),
+                    Err(error) => error.to_string(),
                 };
                 ui.set_status(message.into());
             }
@@ -2589,7 +2799,7 @@ mod tests {
 
     #[test]
     fn video_import_creates_one_asset_without_changing_layers() -> Result<()> {
-        if std::process::Command::new("ffmpeg")
+        if crate::media::ffmpeg_command()
             .arg("-version")
             .output()
             .is_err()
@@ -2598,7 +2808,7 @@ mod tests {
         }
         let temp = tempfile::tempdir()?;
         let source = temp.path().join("sample.mp4");
-        let output = std::process::Command::new("ffmpeg")
+        let output = crate::media::ffmpeg_command()
             .args([
                 "-nostdin",
                 "-loglevel",
@@ -2610,7 +2820,7 @@ mod tests {
                 "-t",
                 "13",
                 "-c:v",
-                "mpeg4",
+                "libx264",
             ])
             .arg(&source)
             .output()?;
@@ -2706,6 +2916,7 @@ mod tests {
             accent: "#0b7229".into(),
             java: "25".into(),
             server: String::new(),
+            card_id: "news".into(),
             imported_assets: HashSet::new(),
             deleted_assets: HashSet::new(),
             created_dirs: HashSet::new(),
@@ -2719,5 +2930,31 @@ mod tests {
         assert_eq!(history.undo(), Some(initial.clone()));
         assert!(!history.current.dirty(&history.saved));
         assert_eq!(history.redo(), Some(edited));
+    }
+
+    #[test]
+    fn exports_standalone_card_with_its_assets_and_translations() -> Result<()> {
+        use std::io::Read;
+
+        let workbook = tempfile::tempdir()?;
+        let project_dir = workbook.path().join("news");
+        crate::create_project(&project_dir)?;
+        let asset = project_dir.join("assets/card.svg");
+        fs::write(&asset, b"<svg/>")?;
+        let mut project = Project::open(project_dir)?;
+        project.profile["contentOnly"] = json!(true);
+        project.save()?;
+        let output = workbook.path().join("news.laapack");
+        project.export_card(&output)?;
+        let mut zip = zip::ZipArchive::new(fs::File::open(output)?)?;
+        let profile: Value = serde_json::from_reader(zip.by_name("profile.json")?)?;
+        assert_eq!(profile["contentOnly"], true);
+        assert!(zip.by_name("lang/ru.json").is_ok());
+        assert!(zip.by_name("lang/en.json").is_ok());
+        let mut svg = String::new();
+        zip.by_name("assets/card.svg")?.read_to_string(&mut svg)?;
+        assert_eq!(svg, "<svg/>");
+        assert!(zip.by_name("mmc-pack.json").is_err());
+        Ok(())
     }
 }

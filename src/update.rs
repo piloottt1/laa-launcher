@@ -94,7 +94,20 @@ pub fn cleanup_installed_downloads(
     Ok(())
 }
 pub(crate) fn extract(archive: &Path, dest: &Path, status: &impl Fn(UpdateEvent)) -> Result<()> {
-    let mut zip = ZipArchive::new(File::open(archive)?)?;
+    extract_checked(archive, dest, status, None)
+}
+
+fn extract_checked(
+    archive: &Path,
+    dest: &Path,
+    status: &impl Fn(UpdateEvent),
+    snapshot: Option<&HashMap<String, String>>,
+) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+    let mut zip = ZipArchive::new(io::BufReader::new(File::open(archive)?))?;
+    let mut buffer = vec![0u8; 128 * 1024];
+    let mut verified = 0usize;
     if zip.len() > 60_000 {
         bail!("archiveTooManyFiles");
     }
@@ -113,9 +126,9 @@ pub(crate) fn extract(archive: &Path, dest: &Path, status: &impl Fn(UpdateEvent)
             .replace('\\', "/")
             .to_ascii_lowercase();
         if !seen.insert(normalized) {
-            bail!("invalidPackArchive");
+            bail!("freesmInvalidPackArchive");
         }
-        let target = dest.join(relative);
+        let target = dest.join(&relative);
         if entry
             .unix_mode()
             .is_some_and(|mode| mode & 0o170000 == 0o120000)
@@ -128,7 +141,26 @@ pub(crate) fn extract(archive: &Path, dest: &Path, status: &impl Fn(UpdateEvent)
         }
         fs::create_dir_all(target.parent().unwrap())?;
         let mut out = File::create(&target)?;
-        io::copy(&mut entry, &mut out)?;
+        if let Some(index) = snapshot {
+            // Validate as we decompress, without reading the whole installation again.
+            let name = relative.to_string_lossy().replace('\\', "/");
+            let expected = index.get(&name).context("invalidSnapshot")?;
+            let mut hash = Sha256::new();
+            loop {
+                let n = entry.read(&mut buffer)?;
+                if n == 0 {
+                    break;
+                }
+                hash.update(&buffer[..n]);
+                out.write_all(&buffer[..n])?;
+            }
+            if !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(expected) {
+                bail!("invalidSnapshot");
+            }
+            verified += 1;
+        } else {
+            io::copy(&mut entry, &mut out)?;
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -148,6 +180,9 @@ pub(crate) fn extract(archive: &Path, dest: &Path, status: &impl Fn(UpdateEvent)
                 .with_progress((i + 1) as u64, Some(count as u64)),
             );
         }
+    }
+    if snapshot.is_some_and(|index| verified != index.len()) {
+        bail!("invalidSnapshot");
     }
     Ok(())
 }
@@ -296,25 +331,13 @@ pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Resu
         .join(format!("{}-{now}", pack.id));
     fs::create_dir_all(stage.parent().unwrap())?;
     status(UpdateEvent::new("extracting", &[]));
-    if let Err(error) = extract(&archive, &stage, &status) {
+    if let Err(error) = extract_checked(&archive, &stage, &status, Some(&new_index)) {
         let _ = fs::remove_dir_all(&stage);
         return Err(error);
     }
     let result = (|| -> Result<()> {
         if !stage.join("mmc-pack.json").is_file() || !stage.join("instance.cfg").is_file() {
-            bail!("invalidPackArchive");
-        }
-        let mut staged_paths = Vec::new();
-        walk_files(&stage, &stage, &mut staged_paths)?;
-        if staged_paths.len() != new_index.len() {
-            bail!("invalidSnapshot");
-        }
-        for relative in &staged_paths {
-            let path = relative.to_string_lossy().replace('\\', "/");
-            let hash = new_index.get(&path).context("invalidSnapshot")?;
-            if !core::sha256_file(&stage.join(relative))?.eq_ignore_ascii_case(hash) {
-                bail!("invalidSnapshot");
-            }
+            bail!("freesmInvalidPackArchive");
         }
         let mut changes = if let Some(old_index) = old_index.as_ref() {
             reconcile_v3(&target, &stage, old_index, &new_index, &info.update)?
@@ -380,6 +403,31 @@ pub fn install(pack: &Pack, paths: &Paths, status: impl Fn(UpdateEvent)) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn extraction_checks_contents_and_exact_membership() -> Result<()> {
+        use std::io::Write;
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("pack.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&path)?);
+        zip.start_file("mods/example.jar", zip::write::SimpleFileOptions::default())?;
+        zip.write_all(&vec![42u8; 200_000])?;
+        drop(zip.finish()?);
+        let stage = temp.path().join("stage");
+        let check =
+            |index: &HashMap<String, String>| extract_checked(&path, &stage, &|_| {}, Some(index));
+        let mut index = HashMap::new();
+        assert!(check(&index).is_err());
+        index.insert("mods/example.jar".into(), "0".repeat(64));
+        assert!(check(&index).is_err());
+        index.insert(
+            "mods/example.jar".into(),
+            core::sha256_file(&stage.join("mods/example.jar"))?,
+        );
+        check(&index)?;
+        index.insert("missing".into(), "0".repeat(64));
+        assert!(check(&index).is_err());
+        Ok(())
+    }
     #[test]
     fn successful_install_cleans_only_its_downloads() -> Result<()> {
         let dir = tempfile::tempdir()?;

@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "laa-launcher"
-version = "5.0.0"
+version = "5.0.8"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2392,14 +2392,13 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
- "windows 0.62.2",
  "winresource",
  "zip",
 ]
 
 [[package]]
 name = "laa-pack-editor"
-version = "5.0.0"
+version = "5.0.8"
 dependencies = [
  "anyhow",
  "arboard",

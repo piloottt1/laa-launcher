@@ -6,6 +6,12 @@ use std::time::Duration;
 
 const RETRIES: usize = 8;
 
+// Reuse connections across the manifest, catalog, profiles and translations.
+pub(crate) fn get(url: &str) -> ureq::Request {
+    static HTTP: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    HTTP.get_or_init(ureq::Agent::new).get(url)
+}
+
 /// Keep a partial download between attempts and verify the complete artifact before publishing it.
 pub fn fetch_verified(
     url: &str,
@@ -53,7 +59,7 @@ pub fn fetch_verified(
             File::create(&partial)?;
             offset = 0;
         }
-        let mut request = ureq::get(url)
+        let mut request = get(url)
             .set("Accept-Encoding", "identity")
             .timeout(Duration::from_secs(90));
         if offset > 0 {
@@ -101,7 +107,9 @@ pub fn fetch_verified(
             .open(&partial)?;
         let mut buffer = vec![0u8; 1024 * 1024];
         let mut received = offset;
-        let mut reported = received;
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        let mut last_update = std::time::Instant::now();
         let mut interrupted = false;
         loop {
             let n = match input.read(&mut buffer) {
@@ -116,13 +124,16 @@ pub fn fetch_verified(
                 break;
             }
             output.write_all(&buffer[..n])?;
+            if offset == 0 {
+                hash.update(&buffer[..n]);
+            }
             received += n as u64;
             if received > max_size || size.is_some_and(|limit| received > limit) {
                 bail!("archiveTooLarge");
             }
-            if received - reported >= 4 * 1024 * 1024 {
+            if last_update.elapsed() >= Duration::from_millis(100) {
                 progress(received, size);
-                reported = received;
+                last_update = std::time::Instant::now();
             }
         }
         output.flush()?;
@@ -135,7 +146,13 @@ pub fn fetch_verified(
             last_error = "incomplete response".into();
             continue;
         }
-        if !crate::core::sha256_file(&partial)?.eq_ignore_ascii_case(sha256) {
+        // Resumed transfers also need to verify the bytes from earlier attempts.
+        let digest = if offset == 0 {
+            format!("{:x}", hash.finalize())
+        } else {
+            crate::core::sha256_file(&partial)?
+        };
+        if !digest.eq_ignore_ascii_case(sha256) {
             File::create(&partial)?;
             last_error = "SHA-256 mismatch".into();
             continue;

@@ -58,7 +58,9 @@ fn latest(config: &AppConfig, major: u8) -> Result<Release> {
     if !url.starts_with("https://") {
         bail!("invalidJavaSource");
     }
-    let response = ureq::get(&url).timeout(Duration::from_secs(25)).call()?;
+    let response = crate::transfer::get(&url)
+        .timeout(Duration::from_secs(25))
+        .call()?;
     if !response.get_url().starts_with("https://") {
         bail!("insecureDownloadRedirect");
     }

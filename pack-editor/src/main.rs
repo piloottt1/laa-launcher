@@ -389,12 +389,6 @@ fn welcome() -> Result<Option<PathBuf>> {
 }
 
 fn run() -> Result<()> {
-    #[cfg(windows)]
-    std::thread::spawn(|| {
-        if let Err(error) = media::ensure_ffmpeg() {
-            eprintln!("LAA Pack Editor FFmpeg: {error:#}");
-        }
-    });
     let mut args = std::env::args_os().skip(1);
     let project = if let Some(argument) = args.next() {
         PathBuf::from(argument)

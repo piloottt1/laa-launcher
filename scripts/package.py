@@ -22,8 +22,20 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     vendor = args.vendor_root.resolve(strict=True)
-    if not (vendor / "pinecone").is_dir():
-        parser.error("vendor-root must contain a pinecone directory")
+    if not (vendor / "freesm").is_dir():
+        parser.error("vendor-root must contain a freesm directory")
+    backend = vendor / "freesm"
+    executable = {
+        "windows": "freesmlauncher.exe",
+        "linux": "bin/freesmlauncher",
+        "macos": "FreesmLauncher.app/Contents/MacOS/freesmlauncher",
+    }[PLATFORM]
+    if not (backend / executable).is_file():
+        parser.error(f"missing Freesm executable: {executable}")
+    if PLATFORM == "windows":
+        for dll in ("Qt6Svg.dll", "iconengines/qsvgicon.dll", "imageformats/qsvg.dll"):
+            if not (backend / dll).is_file():
+                parser.error(f"missing Qt SVG support: {dll}")
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / ("cargo.exe" if PLATFORM == "windows" else "cargo"))
     subprocess.run([cargo, "build", "--release", "--locked", "--workspace", "--manifest-path", str(ROOT / "Cargo.toml")], check=True)
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
@@ -42,36 +54,35 @@ def main():
         (ROOT / "LICENSE", ""),
         (ROOT / "third-party" / "ffmpeg.txt", "licenses"),
         (ROOT / "third-party" / "fonts", "licenses/fonts"),
-        (vendor / "pinecone", "bin/pinecone"),
+        (vendor / "freesm", "bin/freesm"),
     ]
-    if PLATFORM != "windows":
-        ffmpeg = vendor / "ffmpeg" / "ffmpeg"
-        if not ffmpeg.is_file() or not os.access(ffmpeg, os.X_OK):
-            parser.error("vendor-root must contain an executable ffmpeg/ffmpeg on Linux and macOS")
-        source = ffmpeg.parent / "source"
-        if not all((source / name).is_file() for name in (
-            "ffmpeg-9.1.tar.xz", "x264.tar.gz", "COPYING.GPLv3", "build-ffmpeg.sh"
-        )):
-            parser.error("FFmpeg package must include its sources, license, and build script")
-        sources.append((ffmpeg, "bin/ffmpeg"))
-        sources.append((source, "licenses/ffmpeg-source"))
+    ffmpeg = vendor / "ffmpeg" / ("ffmpeg" + SUFFIX)
+    if not ffmpeg.is_file() or (PLATFORM != "windows" and not os.access(ffmpeg, os.X_OK)):
+        parser.error(f"vendor-root must contain an executable ffmpeg/{ffmpeg.name}")
+    source = ffmpeg.parent / "source"
+    if not all((source / name).is_file() for name in (
+        "ffmpeg-9.1.tar.xz", "x264.tar.gz", "COPYING.GPLv3", "build-ffmpeg.sh"
+    )):
+        parser.error("FFmpeg package must include its sources, license, and build script")
+    sources.append((ffmpeg, "bin/ffmpeg"))
+    sources.append((source, "licenses/ffmpeg-source"))
     for source, prefix in sources:
         if source.is_file():
             files.append((source, f"{prefix}/{source.name}" if prefix else source.name))
         else:
             for file in source.rglob("*"):
                 if file.is_symlink():
-                    if PLATFORM == "windows" or source != vendor / "pinecone":
+                    if PLATFORM == "windows" or source != vendor / "freesm":
                         parser.error(f"symlink in package: {file}")
                     if Path(os.readlink(file)).is_absolute() or not file.resolve(strict=True).is_relative_to(source):
-                        parser.error(f"symlink leaves Pinecone bundle: {file}")
+                        parser.error(f"symlink leaves Freesm bundle: {file}")
                 if file.is_symlink() or file.is_file():
                     files.append((file, f"{prefix}/{file.relative_to(source).as_posix()}"))
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zipped:
         zipped.writestr("bin/java/", b"")
         for source, target in files:
             if source.is_symlink():
-                # Pinecone's portable layout uses relative links for bundled libraries.
+                # Freesm's portable layout uses relative links for bundled libraries.
                 entry = zipfile.ZipInfo(target)
                 entry.create_system = 3
                 entry.external_attr = (stat.S_IFLNK | 0o777) << 16

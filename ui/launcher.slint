@@ -2,14 +2,14 @@ import { VideoControls } from "video-controls.slint";
 import "assets/Manrope.ttf";
 import "assets/Unbounded.ttf";
 
-export struct PackView { id: string, name: string, version: string, installed-version: string, installed: bool }
+export struct PackView { id: string, name: string, version: string, installed-version: string, installed: bool, content-only: bool }
 export struct CardLayer { picture: image, x: float, y: float, w: float, h: float, opacity: float, video-key: string, player: bool, paused: bool, muted: bool, position: float, duration: float }
 export struct AccentPreset { hex: string, color: color }
 export struct Texts {
-    packs: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
+    packs: string, cards: string, content-card: string, settings: string, parameters: string, play: string, install-and-play: string, setup-ely: string, pack-version: string, wait: string,
     not-installed: string, nickname: string, nickname-placeholder: string,
     nickname-hint: string, memory: string, account: string, offline: string,
-    ely-login: string, ely-switch: string, ely-connected: string, pinecone-settings: string, accent-color-label: string, accent-hint: string, accent-invalid: string, accent-override: string, apply-color: string, cancel: string, pack-editor: string, no-ely-account: string,
+    ely-login: string, ely-switch: string, ely-connected: string, freesm-settings: string, accent-color-label: string, accent-hint: string, accent-invalid: string, accent-override: string, apply-color: string, cancel: string, pack-editor: string, no-ely-account: string,
     language: string, ready: string, checking: string, preparing: string,
     launching: string, started: string, stop-game: string, stopping-game: string, nickname-error: string,
     catalog-error: string, update-error: string, ely-opened: string,
@@ -64,6 +64,7 @@ export component AppWindow inherits Window {
     in property <[PackView]> packs;
     in property <[AccentPreset]> accent-presets;
     in-out property <int> selected-index: 0;
+    private property <bool> selected-content: packs.length > selected-index && packs[selected-index].content-only;
     in-out property <string> nickname: "";
     in-out property <int> memory-mb: 6144;
     in-out property <bool> ely-mode: false;
@@ -113,7 +114,7 @@ export component AppWindow inherits Window {
     callback play(); callback force-stop-game(); callback save-settings(string, int, bool, bool); callback nickname-edited(string, int, bool, bool);
     callback accent-changed(string); callback accent-preview(string);
     callback accent-pick-hue(float); callback accent-pick-sv(float, float);
-    callback login-ely(); callback cancel-login(); callback open-login-url(); callback copy-login-code(); callback open-pinecone(); callback open-pack-editor(); callback open-discord();
+    callback login-ely(); callback cancel-login(); callback open-login-url(); callback copy-login-code(); callback open-freesm(); callback open-pack-editor(); callback open-discord();
     callback selected(int); callback language-changed(bool); callback memory-dragged(float);
     callback dismiss-activity();
     callback auth-mode-changed(bool);
@@ -143,7 +144,7 @@ export component AppWindow inherits Window {
             return reject;
         }
     Timer { interval: 16ms; running: root.activity-open && !root.activity-error; triggered => { root.spinner-step = Math.mod(root.spinner-step + 1, 60); } }
-    Timer { interval: 40ms; running: root.has-media && !root.settings-open; triggered => { root.media-tick(); } }
+    Timer { interval: 40ms; running: root.has-media && !root.settings-open && !root.activity-open; triggered => { root.media-tick(); } }
 
     Rectangle { width: parent.width; height: parent.height; background: root.accent-is-default ? @linear-gradient(155deg, #005b0c 0%, #007b0b 57%, #00bf13 100%) : @linear-gradient(155deg, root.accent-color.darker(73%) 0%, root.accent-color.darker(52%) 57%, root.accent-color.darker(30%) 100%); animate background { duration: 450ms; } }
     canvas := Rectangle {
@@ -167,7 +168,7 @@ export component AppWindow inherits Window {
         WindowControl { x: parent.width - 102px * root.k; y: 21px * root.k; zoom: root.k; kind: 1; clicked => { root.maximized = !root.maximized; } }
         WindowControl { x: parent.width - 64px * root.k; y: 21px * root.k; zoom: root.k; kind: 2; clicked => { root.close(); } }
     }
-    Text { x: 16px * root.k; y: 102px * root.k; text: tr.packs; color: root.accent-soft-color; font-size: 10px * root.k; letter-spacing: 1.8px * root.k; font-weight: 800; }
+    Text { x: 16px * root.k; y: 102px * root.k; text: tr.cards; color: root.accent-soft-color; font-size: 10px * root.k; letter-spacing: 1.8px * root.k; font-weight: 800; }
     Flickable {
         x: 16px * root.k; y: 132px * root.k; width: 220px * root.k; height: canvas.height - 280px * root.k;
         content-height: packs.length * 88px * root.k;
@@ -182,7 +183,7 @@ export component AppWindow inherits Window {
             drop-shadow-color: selected-index == index ? #00000055 : transparent;
             Rectangle { x: 14px * root.k; y: 18px * root.k; width: 7px * root.k; height: 7px * root.k; border-radius: 4px * root.k; background: root.accent-soft-color; }
             Text { x: 32px * root.k; y: 12px * root.k; width: 175px * root.k; text: item.name; color: white; font-size: 12px * root.k; font-weight: 800; }
-            Text { x: 32px * root.k; y: 45px * root.k; width: 175px * root.k; text: item.installed ? item.installed-version : tr.not-installed; color: root.accent-is-default ? #afd5ab : root.accent-soft-color; font-size: 10px * root.k; }
+            Text { x: 32px * root.k; y: 45px * root.k; width: 175px * root.k; text: item.content-only ? tr.content-card : item.installed ? item.installed-version : tr.not-installed; color: root.accent-is-default ? #afd5ab : root.accent-soft-color; font-size: 10px * root.k; }
             item-hit := TouchArea { mouse-cursor: pointer; clicked => { root.selected-index = index; root.selected(index); } }
         }
     }
@@ -204,7 +205,7 @@ export component AppWindow inherits Window {
 
         if !root.custom-card: Rectangle { x: 43px * root.k; y: 66px * root.k; width: 23px * root.k; height: 1px * root.k; background: root.accent-soft-color; }
         header-label := Text { visible: !root.custom-card; x: 77px * root.k; y: 49px * root.k; height: 36px * root.k; text: packs.length > selected-index ? packs[selected-index].name.to-uppercase() : "LAA"; color: root.accent-soft-color; font-size: 10px * root.k; letter-spacing: 1.7px * root.k; font-weight: 800; vertical-alignment: center; }
-        if !root.custom-card: Rectangle { x: header-label.x + header-label.width + 15px * root.k; y: 49px * root.k; width: badge-text.width + 28px * root.k; height: 36px * root.k; border-radius: 18px * root.k; border-width: 1px * root.k; border-color: root.accent-is-default ? #6a9670 : root.accent-color.brighter(35%); background: root.accent-color.darker(70%);
+        if !root.custom-card && !root.selected-content && packs.length > 0: Rectangle { x: header-label.x + header-label.width + 15px * root.k; y: 49px * root.k; width: badge-text.width + 28px * root.k; height: 36px * root.k; border-radius: 18px * root.k; border-width: 1px * root.k; border-color: root.accent-is-default ? #6a9670 : root.accent-color.brighter(35%); background: root.accent-color.darker(70%);
             badge-text := Text { x: 14px * root.k; y: 0px; height: parent.height; text: packs.length > selected-index ? tr.pack-version + " " + packs[selected-index].version : ""; color: white; font-size: 10px * root.k; font-weight: 800; vertical-alignment: center; }
         }
         if !root.custom-card: Rectangle { x: 43px * root.k; y: 96px * root.k; width: parent.width - 86px * root.k; height: 180px * root.k; background: transparent;
@@ -225,7 +226,7 @@ export component AppWindow inherits Window {
             }
         }
     }
-    Rectangle {
+    if !root.selected-content || root.game-running: Rectangle {
         x: 261px * root.k + (canvas.width - 290px * root.k - 330px * root.k) / 2; y: canvas.height - 176px * root.k; width: 330px * root.k; height: 76px * root.k; border-radius: 12px * root.k; background: game-running ? (play-hit.has-hover ? #ffc5b4 : #ffb39d) : play-hit.has-hover && !busy ? root.accent-soft-color.brighter(10%) : root.accent-soft-color;
         drop-shadow-offset-y: 8px * root.k; drop-shadow-blur: 30px * root.k; drop-shadow-color: #00000066;
         animate background { duration: 450ms; }
@@ -294,7 +295,7 @@ export component AppWindow inherits Window {
                 DarkButton { zoom: root.k; x: 4px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: english ? (root.accent-is-default ? #9fbea4 : root.accent-soft-color) : white; label: "Русский"; active: !english; clicked => { root.english = false; root.language-changed(false); } }
                 DarkButton { zoom: root.k; x: 282px * root.k; y: 4px * root.k; width: 274px * root.k; height: 38px * root.k; idle-color: transparent; selected-color: transparent; hover-color: root.accent-is-default ? #4a705433 : root.accent-color.brighter(20%); text-color: english ? white : (root.accent-is-default ? #9fbea4 : root.accent-soft-color); label: "English"; active: english; clicked => { root.english = true; root.language-changed(true); } }
             }
-            DarkButton { zoom: root.k; x: 0px * root.k; y: 337px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; selected-color: root.accent-is-default ? #294632 : root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); outlined: true; outline-color: root.accent-is-default ? #78a47b : root.accent-color.brighter(35%); label: tr.pinecone-settings; active: true; clicked => { root.open-pinecone(); } }
+            DarkButton { zoom: root.k; x: 0px * root.k; y: 337px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; selected-color: root.accent-is-default ? #294632 : root.accent-color.darker(47%); hover-color: root.accent-color.darker(30%); outlined: true; outline-color: root.accent-is-default ? #78a47b : root.accent-color.brighter(35%); label: tr.freesm-settings; active: true; clicked => { root.open-freesm(); } }
             Rectangle { x: 0px; y: 391px * root.k + root.detail-gap; width: 560px * root.k; height: 42px * root.k; border-radius: 9px * root.k; border-width: 1px * root.k; border-color: root.accent-is-default ? #78a47b : root.accent-color.brighter(40%); background: accent-picker-hit.has-hover ? root.accent-color.darker(30%) : root.accent-is-default ? #294632 : root.accent-color.darker(47%);
                 animate background { duration: 120ms; }
                 Text { x: 16px * root.k; text: tr.accent-color-label; color: white; font-size: 12px * root.k; font-weight: 800; vertical-alignment: center; }
@@ -360,24 +361,30 @@ export component AppWindow inherits Window {
     }
     if activity-open: Rectangle {
         x: 0px; y: 0px; width: canvas.width; height: canvas.height; background: #000000b0;
-        TouchArea { width: parent.width; height: parent.height; }
+        WindowMoveArea { width: parent.width; height: parent.height; }
         activity-card := Rectangle {
             property <length> content-width: (activity-error ? 380px : 370px) * root.k;
             property <length> content-gap: 14px * root.k;
             // Text bounds include font spacing above and below the visible letters.
             property <length> text-bottom-padding: content-gap + 6px * root.k;
             property <length> progress-height: 7px * root.k;
-            property <length> action-y: activity-message-view.y + activity-message-view.height + content-gap;
-            property <length> note-y: action-y + (activity-has-progress ? progress-height + content-gap : 0px);
+            // Changing counters must never feed text metrics back into the card position.
+            property <length> message-y: Math.round((activity-title-view.y + activity-title-view.height + content-gap) / 1px) * 1px;
+            property <length> message-height: show-progress ? 19px * root.k : Math.max(19px * root.k, activity-message-view.height);
+            property <length> action-y: message-y + message-height + content-gap;
+            property <bool> show-progress: root.activity-has-progress && !root.activity-error;
+            property <length> bar-space: show-progress ? progress-height + content-gap : 0px;
+            property <length> note-y: action-y + bar-space;
+            // Keep the text centered independently of the optional bar below it.
+            property <length> body-height: activity-error ? action-y + (38px + 18px) * root.k
+                : activity-note ? action-y + activity-note-view.height + text-bottom-padding
+                : message-y + message-height + text-bottom-padding;
+            animate body-height, bar-space { duration: 260ms; easing: ease-in-out; }
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Math.round((parent.height - body-height) / 2px) * 1px;
             width: content-width;
-            height: activity-error ? action-y + (38px + 18px) * root.k
-                : activity-note ? note-y + activity-note-view.height + text-bottom-padding
-                : activity-has-progress ? action-y + progress-height + 22px * root.k
-                : activity-message-view.y + activity-message-view.height + text-bottom-padding;
-            animate width, height { duration: 260ms; easing: ease-in-out; }
-            clip: true;
+            height: body-height + bar-space;
+            animate width { duration: 260ms; easing: ease-in-out; }
             border-radius: 16px * root.k; border-width: 1px * root.k; border-color: root.accent-soft-color;
             background: root.accent-is-default ? #193222 : root.accent-color.darker(75%);
             drop-shadow-offset-y: 25px * root.k; drop-shadow-blur: 80px * root.k; drop-shadow-color: #000000a0;
@@ -390,11 +397,22 @@ export component AppWindow inherits Window {
             activity-title-view := Text { x: (parent.width - self.width) / 2; y: 55px * root.k; width: activity-card.content-width - 40px * root.k;
                 text: activity-title; color: white; font-family: "Unbounded"; font-size: 15px * root.k; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top;
             }
-            activity-message-view := Text { x: (parent.width - self.width) / 2; y: activity-title-view.y + activity-title-view.height + activity-card.content-gap; width: activity-card.content-width - 48px * root.k;
-                text: activity-message; color: root.accent-is-default ? #d7f1d7 : white; font-size: 12px * root.k; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top;
+            activity-message-view := Text {
+                x: 16px * root.k; y: activity-card.message-y;
+                width: activity-card.content-width - 32px * root.k;
+                text: activity-message;
+                color: root.accent-is-default ? #d7f1d7 : white;
+                font-family: "Manrope"; font-size: 13px * root.k;
+                wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top;
             }
-            if activity-has-progress && !activity-error: Rectangle { x: 30px * root.k; y: activity-card.action-y; width: parent.width - 60px * root.k; height: activity-card.progress-height; border-radius: 4px * root.k; background: #4d5550;
-                Rectangle { x: 0px; y: 0px; width: parent.width * Math.max(0, Math.min(1, root.activity-progress)); height: parent.height; border-radius: 4px * root.k; background: root.accent-soft-color;
+            if activity-card.show-progress: Rectangle {
+                x: 30px * root.k; y: activity-card.action-y;
+                width: parent.width - 60px * root.k; height: activity-card.progress-height;
+                border-radius: 4px * root.k; background: #4d5550;
+                opacity: activity-card.bar-space / (activity-card.progress-height + activity-card.content-gap);
+                Rectangle {
+                    x: 0px; y: 0px; width: parent.width * Math.max(0, Math.min(1, root.activity-progress));
+                    height: parent.height; border-radius: 4px * root.k; background: root.accent-soft-color;
                     animate width { duration: 100ms; }
                 }
             }

@@ -55,7 +55,7 @@ fn fetch_asset(
     }
     let part = dest.with_extension("zip.part");
     let result = (|| -> Result<()> {
-        let response = ureq::get(&asset.url)
+        let response = crate::transfer::get(&asset.url)
             .timeout(std::time::Duration::from_secs(60))
             .call()?;
         if !response.get_url().starts_with("https://") {
@@ -64,8 +64,9 @@ fn fetch_asset(
         let mut reader = response.into_reader();
         let mut writer = File::create(&part)?;
         let mut hasher = Sha256::new();
-        let mut buffer = [0u8; 1024 * 1024];
+        let mut buffer = vec![0u8; 1024 * 1024];
         let mut received = 0u64;
+        let mut last_update = std::time::Instant::now();
         progress(UpdateProgress::Downloading(0, asset.size));
         loop {
             let n = reader.read(&mut buffer)?;
@@ -75,7 +76,12 @@ fn fetch_asset(
             writer.write_all(&buffer[..n])?;
             hasher.update(&buffer[..n]);
             received += n as u64;
-            progress(UpdateProgress::Downloading(received, asset.size));
+            if received == asset.size
+                || last_update.elapsed() >= std::time::Duration::from_millis(100)
+            {
+                progress(UpdateProgress::Downloading(received, asset.size));
+                last_update = std::time::Instant::now();
+            }
             if received > 12 * 1024 * 1024 * 1024 {
                 bail!("updateTooLarge");
             }
@@ -182,7 +188,7 @@ pub fn prepare(
 ) -> Result<bool> {
     let url = config.sibling_url(&config.updates_manifest)?;
     let release: Release = serde_json::from_reader(
-        ureq::get(&url)
+        crate::transfer::get(&url)
             .timeout(std::time::Duration::from_secs(15))
             .call()?
             .into_reader(),

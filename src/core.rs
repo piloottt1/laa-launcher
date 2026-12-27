@@ -57,13 +57,13 @@ impl AppConfig {
     }
     pub fn refresh(paths: &Paths, current: &Self) -> Result<()> {
         let url = current.sibling_url("config/launcher.json")?;
-        let bytes = ureq::get(&url)
+        let mut bytes = Vec::new();
+        crate::transfer::get(&url)
             .timeout(std::time::Duration::from_secs(8))
             .call()?
             .into_reader()
             .take(64 * 1024 + 1)
-            .bytes()
-            .collect::<std::io::Result<Vec<_>>>()?;
+            .read_to_end(&mut bytes)?;
         if bytes.len() > 64 * 1024 {
             bail!("invalidLauncherConfig");
         }
@@ -105,14 +105,14 @@ pub fn local_translations(paths: &Paths, lang: &str) -> Value {
 pub fn refresh_translations(paths: &Paths, config: &AppConfig, lang: &str) -> Result<Value> {
     let relative = config.translations.get(lang).context("languageMissing")?;
     let url = config.sibling_url(relative)?;
-    let response = ureq::get(&url)
+    let response = crate::transfer::get(&url)
         .timeout(std::time::Duration::from_secs(20))
         .call()?;
-    let bytes = response
+    let mut bytes = Vec::new();
+    response
         .into_reader()
         .take(128 * 1024 + 1)
-        .bytes()
-        .collect::<std::io::Result<Vec<_>>>()?;
+        .read_to_end(&mut bytes)?;
     if bytes.len() > 128 * 1024 {
         bail!("translationTooLarge");
     }
@@ -147,15 +147,17 @@ pub fn error_message(paths: &Paths, lang: &str, error: &anyhow::Error) -> String
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Catalog {
     pub packs: Vec<Pack>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Pack {
     pub id: String,
+    #[serde(default)]
+    pub content_only: bool,
     pub instance_id: String,
     pub name: String,
     pub version: String,
@@ -227,41 +229,6 @@ impl Paths {
     }
 }
 
-pub fn migrate_pinecone_data(paths: &Paths) -> Result<()> {
-    let mc = paths.mc();
-    fs::create_dir_all(&mc)?;
-    for name in [
-        "accounts.json",
-        "elyprismlauncher.cfg",
-        "prismlauncher_update.cfg",
-        "MultiMC_nomigrate.txt",
-        "PolyMC_nomigrate.txt",
-        "Prism Launcher_nomigrate.txt",
-        "assets",
-        "cache",
-        "catpacks",
-        "icons",
-        "iconthemes",
-        "instances",
-        "libraries",
-        "logs",
-        "meta",
-        "patches",
-        "themes",
-        "translations",
-    ] {
-        let source = paths.data.join(name);
-        let Ok(metadata) = fs::symlink_metadata(&source) else {
-            continue;
-        };
-        if metadata.file_type().is_symlink() || mc.join(name).exists() {
-            bail!("pineconeDataConflict|path={name}");
-        }
-        fs::rename(source, mc.join(name))?;
-    }
-    Ok(())
-}
-
 pub fn settings(paths: &Paths) -> Settings {
     let mut value: Settings = fs::read(paths.data.join("launcher-settings.json"))
         .ok()
@@ -272,7 +239,7 @@ pub fn settings(paths: &Paths) -> Settings {
 }
 pub fn save_settings(paths: &Paths, value: &Settings) -> Result<()> {
     fs::create_dir_all(&paths.data)?;
-    let old = crate::theme::load(&paths.data);
+    let defaults = crate::theme::Theme::default();
     let _lock = crate::theme::SETTINGS_LOCK.lock().unwrap();
     let dest = paths.data.join("launcher-settings.json");
     let mut stored = fs::read(&dest)
@@ -284,14 +251,10 @@ pub fn save_settings(paths: &Paths, value: &Settings) -> Result<()> {
         stored[key] = value.clone();
     }
     if stored.get("accentColor").is_none() {
-        stored["accentColor"] = json!(old.accent_color);
-        stored["ignorePackColor"] = json!(old.ignore_pack_color);
+        stored["accentColor"] = json!(defaults.accent_color);
+        stored["ignorePackColor"] = json!(defaults.ignore_pack_color);
     }
     atomic_json(&dest, &stored)?;
-    let old = paths.data.join("launcher-theme.json");
-    if old.is_file() {
-        let _ = fs::remove_file(old);
-    }
     Ok(())
 }
 
@@ -305,7 +268,7 @@ pub fn save_pack_state(paths: &Paths, state: &Value) -> Result<()> {
     atomic_json(&paths.data.join("pack-state.json"), state)
 }
 pub fn installed_version(paths: &Paths, pack: &Pack) -> Option<String> {
-    if !paths.instance(pack).join("instance.cfg").exists() {
+    if pack.content_only || !paths.instance(pack).join("instance.cfg").exists() {
         return None;
     }
     pack_state(paths)
@@ -313,42 +276,34 @@ pub fn installed_version(paths: &Paths, pack: &Pack) -> Option<String> {
         .and_then(|v| v.get("version"))
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .or_else(|| Some("legacy".into()))
 }
 
 pub fn load_catalog(paths: &Paths, config: &AppConfig) -> Result<(Catalog, bool)> {
-    let cache = paths.data.join("catalog-cache.json");
-    let online = (|| -> Result<Catalog> {
-        let url = format!(
-            "{}?t={}",
-            config.catalog_url,
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()
-        );
-        let response = ureq::get(&url)
-            .timeout(std::time::Duration::from_secs(20))
-            .call()?;
-        let bytes = response
-            .into_reader()
-            .take(1024 * 1024 + 1)
-            .bytes()
-            .collect::<std::io::Result<Vec<_>>>()?;
-        if bytes.len() > 1024 * 1024 {
-            bail!("catalogTooLarge");
-        }
-        let raw: Value = serde_json::from_slice(&bytes)?;
-        let catalog = crate::format_v3::load(&raw, paths, config)?;
-        validate_catalog(&catalog)?;
-        fs::create_dir_all(&paths.data)?;
-        fs::write(&cache, serde_json::to_vec_pretty(&catalog)?)?;
-        Ok(catalog)
-    })();
-    if let Ok(catalog) = online {
-        return Ok((catalog, true));
+    let cached = fs::read(paths.data.join("catalog-cache.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Catalog>(&bytes).ok())
+        .filter(|catalog| validate_catalog(catalog).is_ok());
+    match refresh_catalog(paths, config, cached.as_ref()) {
+        Ok(catalog) => Ok((catalog, true)),
+        Err(error) => cached.map(|catalog| (catalog, false)).ok_or(error),
     }
-    let bytes = fs::read(cache).context("catalogUnavailable")?;
-    let catalog: Catalog = serde_json::from_slice(&bytes).context("catalogUnavailable")?;
-    validate_catalog(&catalog).context("catalogUnavailable")?;
-    Ok((catalog, false))
+}
+
+pub fn refresh_catalog(
+    paths: &Paths,
+    config: &AppConfig,
+    previous: Option<&Catalog>,
+) -> Result<Catalog> {
+    let raw = crate::format_v3::read_json(&config.catalog_url)?;
+    let catalog = crate::format_v3::load(&raw, paths, config, previous)?;
+    validate_catalog(&catalog)?;
+    if previous != Some(&catalog) {
+        atomic_json(
+            &paths.data.join("catalog-cache.json"),
+            &serde_json::to_value(&catalog)?,
+        )?;
+    }
+    Ok(catalog)
 }
 
 fn safe_repo_path(path: &str) -> Result<()> {
@@ -378,12 +333,13 @@ pub fn validate_catalog(catalog: &Catalog) -> Result<()> {
     let mut ids = std::collections::HashSet::new();
     for p in &catalog.packs {
         if !valid_id(&p.id, 50, "-")
-            || !valid_id(&p.instance_id, 80, "._-")
-            || !valid_id(&p.version, 80, "._-")
             || p.name.is_empty()
-            || !ids.insert(&p.id)
-            || !valid_artifact(&p.url, &p.sha256)
-            || !matches!(p.java, None | Some(8) | Some(25))
+            || !ids.insert(p.id.to_ascii_lowercase())
+            || (!p.content_only
+                && (!valid_id(&p.instance_id, 80, "._-")
+                    || !valid_id(&p.version, 80, "._-")
+                    || !valid_artifact(&p.url, &p.sha256)
+                    || !matches!(p.java, None | Some(8) | Some(25))))
         {
             bail!("invalidPackRecord|id={}", p.id);
         }
@@ -419,12 +375,12 @@ pub fn find_file(root: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
     None
 }
 
-pub fn pinecone(paths: &Paths) -> Result<PathBuf> {
+pub fn freesm(paths: &Paths) -> Result<PathBuf> {
     #[cfg(target_os = "windows")]
-    let names = &["pineconemc.exe", "elyprismlauncher.exe"][..];
+    let names = &["freesmlauncher.exe"][..];
     #[cfg(not(target_os = "windows"))]
-    let names = &["pineconemc", "elyprismlauncher"][..];
-    find_file(&paths.root.join("bin/pinecone"), names, 5).context("missingPinecone")
+    let names = &["freesmlauncher"][..];
+    find_file(&paths.root.join("bin/freesm"), names, 5).context("missingFreesm")
 }
 pub fn java(
     paths: &Paths,
@@ -460,30 +416,27 @@ fn write_config(path: &Path, values: &[(&str, String)]) -> Result<()> {
     fs::write(path, content)?;
     Ok(())
 }
-pub fn prepare_pinecone(paths: &Paths, java: &Path, config: &AppConfig) -> Result<()> {
+pub fn prepare_freesm(paths: &Paths, java: &Path, config: &AppConfig) -> Result<()> {
     prepare_auth(paths, config)?;
     write_config(
-        &paths.mc().join("elyprismlauncher.cfg"),
+        &paths.mc().join("freesmlauncher.cfg"),
         &[("JavaPath", java.to_string_lossy().replace('\\', "/"))],
     )
 }
 pub fn prepare_auth(paths: &Paths, config: &AppConfig) -> Result<()> {
     fs::create_dir_all(paths.mc())?;
-    for name in ["PolyMC", "MultiMC", "Prism Launcher"] {
-        let marker = paths.mc().join(format!("{name}_nomigrate.txt"));
-        if !marker.exists() {
-            File::create(marker)?;
-        }
-    }
-    let cfg = paths.mc().join("elyprismlauncher.cfg");
+    let cfg = paths.mc().join("freesmlauncher.cfg");
     if !cfg.exists() {
-        fs::write(&cfg, "Language=ru\nIgnoreJavaWizard=true\nUserAskedAboutAutomaticJavaDownload=true\nIconTheme=pe_colored\nApplicationTheme=dark\n")?;
+        fs::write(&cfg, "Language=ru\nIgnoreJavaWizard=true\nUserAskedAboutAutomaticJavaDownload=true\nApplicationTheme=dark\n")?;
     }
     write_config(
         &cfg,
-        &[("ElyClientIDOverride", config.ely_client_id.clone())],
+        &[
+            ("ElyClientIDOverride", config.ely_client_id.clone()),
+            ("FlameKeyShouldBeFetchedOnStartup", "false".into()),
+        ],
     )?;
-    // PineconeMC is only a backend here; LAA checks its own updates.
+    // Freesm Launcher is only a backend here; LAA checks its own updates.
     fs::write(
         paths.mc().join("prismlauncher_update.cfg"),
         "auto_check=false\nupdate_interval=86400\n",
@@ -566,7 +519,7 @@ fn ely_account_profile(paths: &Paths, config: &AppConfig) -> Result<(String, Str
         .as_array()
         .and_then(|arr| {
             arr.iter()
-                .filter(|a| a["type"] == "Ely" && a["msa-client-id"] == config.ely_client_id)
+                .filter(|a| a["type"] == "Elyby" && a["elyby-client-id"] == config.ely_client_id)
                 .max_by_key(|a| a["active"] == true)
         })
         .and_then(|a| {
@@ -607,7 +560,7 @@ pub fn ely_account(paths: &Paths, config: &AppConfig) -> Result<String> {
 }
 pub fn start_ely_login(paths: &Paths, config: &AppConfig) -> Result<Child> {
     prepare_auth(paths, config)?;
-    let binary = pinecone(paths)?;
+    let binary = freesm(paths)?;
     Command::new(&binary)
         .args([
             "--dir",
@@ -622,8 +575,8 @@ pub fn start_ely_login(paths: &Paths, config: &AppConfig) -> Result<Child> {
         .spawn()
         .context("loginStartFailed")
 }
-pub fn spawn_pinecone(paths: &Paths, args: &[String]) -> Result<()> {
-    let binary = pinecone(paths)?;
+pub fn spawn_freesm(paths: &Paths, args: &[String]) -> Result<()> {
+    let binary = freesm(paths)?;
     Command::new(&binary)
         .args(args)
         .current_dir(binary.parent().unwrap())
@@ -643,9 +596,9 @@ pub fn launch(
     let java = java(paths, config, pack.java.unwrap_or(25), status)?;
     let profile_id = select_account(paths, settings, config)?;
     prepare_instance(paths, pack, &java, settings.memory_mb)?;
-    prepare_pinecone(paths, &java, config)?;
+    prepare_freesm(paths, &java, config)?;
     // Profile names can coincide across offline and Ely.by accounts.
-    // Our PineconeMC fork resolves the exact account ID in both CLI and IPC launches.
+    // Our Freesm Launcher fork resolves the exact account ID in both CLI and IPC launches.
     let mut args = vec![
         "--dir".into(),
         paths.mc().to_string_lossy().into_owned(),
@@ -658,9 +611,9 @@ pub fn launch(
     if !pack.server.is_empty() {
         args.extend(["--server".into(), pack.server.clone()]);
     }
-    spawn_pinecone(paths, &args)
+    spawn_freesm(paths, &args)
 }
-pub fn open_pinecone(paths: &Paths, config: &AppConfig) -> Result<()> {
+pub fn open_freesm(paths: &Paths, config: &AppConfig) -> Result<()> {
     prepare_auth(paths, config)?;
     let selected = settings(paths);
     if (selected.auth_mode == "offline" && valid_nick(&selected.nick))
@@ -668,7 +621,7 @@ pub fn open_pinecone(paths: &Paths, config: &AppConfig) -> Result<()> {
     {
         select_account(paths, &selected, config)?;
     }
-    spawn_pinecone(
+    spawn_freesm(
         paths,
         &[
             "--dir".into(),
@@ -705,36 +658,21 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     #[test]
-    fn pinecone_migration_keeps_launcher_data_and_downloads() -> Result<()> {
+    fn freesm_initialization_preserves_settings() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let paths = Paths {
-            root: dir.path().to_path_buf(),
+            root: dir.path().into(),
             data: dir.path().join("data"),
         };
-        fs::create_dir_all(paths.data.join("instances/GTNH"))?;
-        fs::create_dir_all(paths.data.join("downloads"))?;
-        fs::write(paths.data.join("instances/GTNH/instance.cfg"), b"game")?;
-        fs::write(paths.data.join("accounts.json"), b"account")?;
-        fs::write(paths.data.join("downloads/gtnh.zip"), b"download")?;
-        fs::write(paths.data.join("launcher-settings.json"), b"settings")?;
-        fs::write(paths.data.join("pack-state.json"), b"state")?;
-        migrate_pinecone_data(&paths)?;
-        migrate_pinecone_data(&paths)?;
-        assert_eq!(
-            fs::read(paths.mc().join("instances/GTNH/instance.cfg"))?,
-            b"game"
-        );
-        assert_eq!(fs::read(paths.mc().join("accounts.json"))?, b"account");
-        assert_eq!(
-            fs::read(paths.data.join("downloads/gtnh.zip"))?,
-            b"download"
-        );
-        assert_eq!(
-            fs::read(paths.data.join("launcher-settings.json"))?,
-            b"settings"
-        );
-        assert_eq!(fs::read(paths.data.join("pack-state.json"))?, b"state");
-        assert!(!paths.data.join("accounts.json").exists());
+        let config: AppConfig = serde_json::from_str(include_str!("../config/launcher.json"))?;
+        fs::create_dir_all(paths.mc())?;
+        prepare_auth(&paths, &config)?;
+        let file = paths.mc().join("freesmlauncher.cfg");
+        let cfg = fs::read_to_string(&file)?;
+        assert!(cfg.contains(&format!("ElyClientIDOverride={}", config.ely_client_id)));
+        write_config(&file, &[("Language", "en_US".into())])?;
+        prepare_auth(&paths, &config)?;
+        assert!(fs::read_to_string(file)?.contains("Language=en_US"));
         Ok(())
     }
     #[test]
@@ -767,7 +705,7 @@ mod tests {
                 "formatVersion": 3,
                 "accounts": [
                     {"type":"Offline","profile":{"id":"offline-id","name":"SameNick"}},
-                    {"type":"Ely","msa-client-id":"test-client","active":true,"profile":{"id":"ely-id","name":"SameNick"}}
+                    {"type":"Elyby","elyby-client-id":"test-client","active":true,"profile":{"id":"ely-id","name":"SameNick"}}
                 ]
             }))?,
         )?;

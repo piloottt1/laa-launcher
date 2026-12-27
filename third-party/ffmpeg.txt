@@ -1,11 +1,4 @@
-LAA Pack Editor uses FFmpeg to check and preview imported videos. The Windows
-launcher plays videos with Media Foundation and does not ship FFmpeg. The editor
-downloads the GPLv3 static build from https://www.gyan.dev/ffmpeg/builds/ . Source code,
-build information and FFmpeg licensing details are available at
-https://ffmpeg.org/download.html and https://ffmpeg.org/legal.html .
-The GPLv3 license text is included as LICENSE in the launcher archive.
-
-The Linux and macOS portable launchers bundle FFmpeg 9.1 with x264 under
+The portable launcher and Pack Editor share FFmpeg 9.1 with x264 under
 GPLv3. The corresponding source archives, build script and license are in
 licenses/ffmpeg-source. Sources upstream: https://ffmpeg.org/releases/ and
 https://code.videolan.org/videolan/x264 .

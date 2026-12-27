@@ -1,0 +1,2 @@
+scripts/build-ffmpeg.sh text eol=lf
+scripts/freesm.patch text eol=lf
