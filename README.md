@@ -1,5 +1,7 @@
 # LAA Launcher
 
+[Read in English](README.en.md)
+
 [Скачать лаунчер](https://github.com/piloottt1/laa-launcher/releases/latest) · [Сборки Minecraft](https://github.com/piloottt1/laa-packs) · [LAA Freesm](https://github.com/piloottt1/laa-freesm) · [Discord](https://discord.gg/wweVSEV5ng)
 
 **LAA Launcher** устанавливает сборки Minecraft из каталога LAA Packs и поддерживает их в актуальном состоянии. Выбери сборку, настрой аккаунт и нажми «Установить и играть». Нужную Java и игровые библиотеки лаунчер скачает сам.
