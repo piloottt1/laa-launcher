@@ -37,7 +37,7 @@
   "defaultLanguage": "ru",
   "nameKey": "pack.name",
   "java": 25,
-  "server": "piloottt.millida.host:25565",
+  "server": "193.232.53.1:20065",
   "accentColor": "#00bf13",
   "update": {
     "userWins": true,
